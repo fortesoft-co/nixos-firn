@@ -2,7 +2,7 @@
 # back fresh: same directory account, same directory ID (so apps still know
 # them), but no MFA devices, sessions, consents or tokens. For an Authentik
 # side that went wrong. exec'd inside `manage.py shell` by
-# swag-authentik-reset-user.
+# firn-authentik-reset-user.
 import os
 
 from authentik.core.models import User

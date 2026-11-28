@@ -1,6 +1,6 @@
 """Keep one app's accounts in line with the directory.
 
-Run by swag-accounts-<app>.service, as the app's unit user:
+Run by firn-accounts-<app>.service, as the app's unit user:
   argv[1]   JSON config (non-secret): see default.nix
 
 The app is reached only through its adapter, a command answering

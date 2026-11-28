@@ -1,11 +1,11 @@
-# services.swag.authentik.oidcClients: each client becomes an OAuth2
+# services.firn.authentik.oidcClients: each client becomes an OAuth2
 # provider + application with the declared redirect URIs, group bindings and
 # the client secret from its file, and serves a discovery document at
-# <url>/application/o/<slug>/. Forward-auth apps (services.swag.authentik.apps)
+# <url>/application/o/<slug>/. Forward-auth apps (services.firn.authentik.apps)
 # get the same group bindings.
 { pkgs, self }:
 pkgs.testers.runNixOSTest {
-  name = "swag-authentik-oidc";
+  name = "firn-authentik-oidc";
 
   nodes.machine =
     { pkgs, ... }:
@@ -42,7 +42,7 @@ pkgs.testers.runNixOSTest {
       };
       systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
 
-      services.swag.authentik = {
+      services.firn.authentik = {
         enable = true;
         url = "http://127.0.0.1:9000";
         secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";

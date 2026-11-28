@@ -1,6 +1,6 @@
 # authentik
 
-`nixosModules.authentik` · options under `services.swag.authentik`
+`nixosModules.authentik` · options under `services.firn.authentik`
 
 Single sign-on with [Authentik](https://goauthentik.io), configured from
 Nix: OIDC clients, forward auth for apps without a login, users and groups
@@ -10,7 +10,7 @@ public login. Nothing needs the admin UI. It builds on
 flake brings in.
 
 ```nix
-services.swag.authentik = {
+services.firn.authentik = {
   enable = true;
   secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/authentik-secret-key";
   bootstrap = {
@@ -58,7 +58,7 @@ The database is a local Postgres created for you (`database.create`). Its
 data is in `services.postgresql.dataDir`, which this module doesn't move:
 back it up or relocate it on its own. Authentik's files (media,
 certificates) are in `stateDir`, which follows
-[`services.swag.stateDir`](state.md).
+[`services.firn.stateDir`](state.md).
 
 The admin UI is on `auth.<internalDomain>` when [dns](dns.md) and
 [web](web.md) are on the host. It carries logins, so turn on
@@ -67,7 +67,7 @@ The admin UI is on `auth.<internalDomain>` when [dns](dns.md) and
 ## Apps with OIDC
 
 ```nix
-services.swag.authentik.oidcClients.wiki = {
+services.firn.authentik.oidcClients.wiki = {
   name = "Wiki";
   clientSecretFile = "/run/secrets/wiki-oidc";   # the app reads the same file
   redirectUris = [ "https://wiki.lan.example.com/oauth/callback" ];
@@ -84,7 +84,7 @@ the provider's secret equal to the file, so the app and Authentik never
 disagree. Point the app at:
 
 ```
-${config.services.swag.authentik.url}/application/o/wiki/.well-known/openid-configuration
+${config.services.firn.authentik.url}/application/o/wiki/.well-known/openid-configuration
 ```
 
 For an app on another host, give it the same secret there. Writing the
@@ -100,9 +100,9 @@ Put them behind forward auth. The app's vhost gets an nginx `auth_request`
 gate, so nothing reaches the app before the person signs in:
 
 ```nix
-services.swag.web.vhosts."dashboard.lan.example.com" = { port = 3000; tls = true; };
+services.firn.web.vhosts."dashboard.lan.example.com" = { port = 3000; tls = true; };
 
-services.swag.authentik = {
+services.firn.authentik = {
   outposts.proxy = {
     enable = true;
     tokenKeyFile = "/run/secrets/authentik-proxy-token";   # openssl rand -hex 32
@@ -143,11 +143,11 @@ directory with `bindPasswordFile` as its password.
   no longer let the person sign in (see [accounts](accounts.md) for the
   other ways in).
 - **Locking out, keeping the account:** deactivate the user in Authentik.
-- **Deleting a directory user in Authentik is refused** (through swag's
+- **Deleting a directory user in Authentik is refused** (through firn's
   nginx), with a message saying why: the directory still has them, and the
   sync would bring them back without their MFA devices. Users that don't
   come from the directory can be deleted as usual.
-- **Rebuilding someone's Authentik side:** `swag-authentik-reset-user
+- **Rebuilding someone's Authentik side:** `firn-authentik-reset-user
   <name>` on the host deletes it on purpose and resyncs. Same directory ID
   and password, so apps still know them; they set up MFA again.
 
@@ -179,11 +179,11 @@ its new ID, keeping the old one, so nobody's sign-in breaks in the switch.
 ## Inviting people
 
 ```nix
-services.swag.authentik.enrollment = {
+services.firn.authentik.enrollment = {
   enable = true;
   grantableGroups = [ "git-users" ];   # what an invitation may hand out
 };
-services.swag.directory.users.alice.groups = [ "members" ];   # existing users
+services.firn.directory.users.alice.groups = [ "members" ];   # existing users
 ```
 
 Enrollment needs the directory and `directorySource` on the same host: new
@@ -191,7 +191,7 @@ accounts are created in the directory, not in Authentik, and reach
 Authentik through the sync.
 
 - **Invitations.** In the admin UI, *Directory → Invitations*: pick the
-  `swag-enrollment` flow, optionally with fixed data
+  `firn-enrollment` flow, optionally with fixed data
   `{"groups": ["git-users"]}`, and send the link. The person fills in
   username, name, email and password. The form checks the username and
   email are free before anything is written. The account lands in
@@ -231,7 +231,7 @@ services.cloudflared-tunnel = {
   apiTokenFile = "/run/secrets/cloudflare-api-token";
 };
 
-services.swag.authentik.dashboard.publicDomain = "auth.example.com";
+services.firn.authentik.dashboard.publicDomain = "auth.example.com";
 ```
 
 The token needs *Account › Cloudflare Tunnel › Edit*, *Zone › DNS › Edit*
@@ -302,7 +302,7 @@ Turn on `mfa.enforce` before going public.
 | `secrets` | `{ }` | Env var → runtime file. Needs `AUTHENTIK_SECRET_KEY`. |
 | `environment` | `{ }` | Non-secret env vars. |
 | `environmentFile` | `null` | Your own env file, used when `secrets` is empty. |
-| `stateDir` | `/var/lib/authentik` | Media and certificates; follows [`services.swag.stateDir`](state.md). |
+| `stateDir` | `/var/lib/authentik` | Media and certificates; follows [`services.firn.stateDir`](state.md). |
 | `openFirewall` | `true` | Open 3389 when the LDAP outpost is on. |
 | `bootstrap` | `{ }` | akadmin, seeded on the first start. |
 | `bootstrap.email` | `null` | akadmin's email. |
@@ -344,12 +344,12 @@ Turn on `mfa.enforce` before going public.
 | `directorySource.bindPasswordFile` | required | Runtime file with its password. |
 | `directorySource.passwordWriteback` | `true` | Write password changes back to the directory. |
 | `directorySource.idAttribute` | `"entryUUID"` | Directory attribute apps get as the user's ID; `null` = Authentik's hashed ID. |
-| `directorySource.subjectMap` | read-only | `/run/swag-authentik/subject-map`, old ID → new ID. |
+| `directorySource.subjectMap` | read-only | `/run/firn-authentik/subject-map`, old ID → new ID. |
 | `directorySource.removeDeletedUsers.enable` | `true` | Remove Authentik users whose directory account is gone. |
 | `directorySource.removeDeletedUsers.maxPerRun` | `5` | Most removals per run; more = none and the unit fails. |
 | `directorySource.removeDeletedUsers.interval` | `"10min"` | How often to check. |
 | `enrollment.enable` | `false` | Invitations, with accounts created in the directory. Gates logins on `accessGroup`. |
-| `enrollment.slug` | `"swag-enrollment"` | Flow invitations point at. |
+| `enrollment.slug` | `"firn-enrollment"` | Flow invitations point at. |
 | `enrollment.title` | `"Create your account"` | Form heading. |
 | `enrollment.signup` | `false` | Open sign-up too; those accounts wait for approval. |
 | `enrollment.accessGroup` | `"members"` | Who may log in; invited accounts join it. |

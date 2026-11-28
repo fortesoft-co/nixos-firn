@@ -1,8 +1,8 @@
-# services.swag.directory: provisioning, initial-only passwords, and secrets
+# services.firn.directory: provisioning, initial-only passwords, and secrets
 # that only the consuming unit can read.
 { pkgs, self }:
 pkgs.testers.runNixOSTest {
-  name = "swag-directory";
+  name = "firn-directory";
 
   nodes.machine =
     { pkgs, ... }:
@@ -18,7 +18,7 @@ pkgs.testers.runNixOSTest {
         wantedBy = [ "multi-user.target" ];
         before = [
           "lldap.service"
-          "swag-directory-provision.service"
+          "firn-directory-provision.service"
         ];
         serviceConfig.Type = "oneshot";
         script = ''
@@ -30,7 +30,7 @@ pkgs.testers.runNixOSTest {
       };
       systemd.services.lldap.requires = [ "test-secrets.service" ];
 
-      services.swag.directory = {
+      services.firn.directory = {
         enable = true;
         baseDn = "dc=example,dc=com";
         adminPasswordFile = "/run/test-secrets/admin";
@@ -57,7 +57,7 @@ pkgs.testers.runNixOSTest {
     alice = "uid=alice,ou=people,dc=example,dc=com"
     admin = "-D uid=admin,ou=people,dc=example,dc=com -w admin-password-1"
 
-    machine.wait_for_unit("swag-directory-provision.service")
+    machine.wait_for_unit("firn-directory-provision.service")
 
     with subtest("users, groups and the initial password are provisioned"):
         machine.succeed(f"ldapwhoami {ldap} -D {alice} -w alice-initial-pw")
@@ -83,30 +83,30 @@ pkgs.testers.runNixOSTest {
     with subtest("secrets are readable only by the unit that needs them"):
         machine.fail("su mallory -c 'cat /run/test-secrets/alice'")
         machine.fail("su mallory -c 'cat /run/credentials/lldap.service/admin-password'")
-        machine.fail("su mallory -c 'ls /run/credentials/swag-directory-provision.service'")
+        machine.fail("su mallory -c 'ls /run/credentials/firn-directory-provision.service'")
         machine.fail("ps -eo args | grep -F -e admin-password-1 -e alice-initial-pw | grep -v grep")
 
     with subtest("a password the user changed survives re-provisioning"):
         machine.succeed(f"ldappasswd {ldap} -D {alice} -w alice-initial-pw -s alice-chosen-pw {alice}")
-        machine.succeed("systemctl restart swag-directory-provision.service")
+        machine.succeed("systemctl restart firn-directory-provision.service")
         machine.succeed(f"ldapwhoami {ldap} -D {alice} -w alice-chosen-pw")
         machine.fail(f"ldapwhoami {ldap} -D {alice} -w alice-initial-pw")
 
     with subtest("provisioning is idempotent"):
-        out = machine.succeed("systemctl restart swag-directory-provision.service && journalctl -u swag-directory-provision -n 20 -o cat")
+        out = machine.succeed("systemctl restart firn-directory-provision.service && journalctl -u firn-directory-provision -n 20 -o cat")
         assert "created" not in out.split("Starting")[-1], out
 
     with subtest("group members are published by directory ID, one file per group"):
-        machine.succeed("systemctl start swag-directory-groups.service")
+        machine.succeed("systemctl start firn-directory-groups.service")
         uuid = machine.succeed(
             f"ldapsearch {ldap} {admin} -b ou=people,dc=example,dc=com -LLL '(uid=alice)' entryUUID"
             " | sed -n 's/^entryUUID: //Ip'"
         ).strip()
         assert uuid, "no entryUUID for alice"
-        published = machine.succeed("cat /run/swag-directory/groups/family").strip()
+        published = machine.succeed("cat /run/firn-directory/groups/family").strip()
         assert published == f"{uuid} alice", f"published {published!r}, LDAP says {uuid!r}"
-        assert machine.succeed("stat -c %a /run/swag-directory/groups/family").strip() == "644"
-        assert machine.succeed("ls -A /run/swag-directory/groups").split() == ["admins", "family"]
-        machine.fail("su mallory -c 'touch /run/swag-directory/groups/family'")
+        assert machine.succeed("stat -c %a /run/firn-directory/groups/family").strip() == "644"
+        assert machine.succeed("ls -A /run/firn-directory/groups").split() == ["admins", "family"]
+        machine.fail("su mallory -c 'touch /run/firn-directory/groups/family'")
   '';
 }

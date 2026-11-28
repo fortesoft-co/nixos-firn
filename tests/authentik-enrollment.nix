@@ -1,4 +1,4 @@
-# services.swag.authentik.enrollment: an invitation creates the account in
+# services.firn.authentik.enrollment: an invitation creates the account in
 # the directory (not in Authentik) with the invitation's groups, the account
 # syncs into Authentik and can log in; logins outside the access group are
 # held for approval; the directory's enrollment socket refuses other users
@@ -79,13 +79,13 @@ let
   socketClient = pkgs.writeText "enroll-client.py" ''
     import json, socket, sys
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.connect("/run/swag-directory-enroll.sock")
+    s.connect("/run/firn-directory-enroll.sock")
     s.sendall(sys.stdin.buffer.read())
     print(s.makefile().readline().strip())
   '';
 in
 pkgs.testers.runNixOSTest {
-  name = "swag-authentik-enrollment";
+  name = "firn-authentik-enrollment";
 
   nodes.machine =
     { pkgs, ... }:
@@ -109,7 +109,7 @@ pkgs.testers.runNixOSTest {
         wantedBy = [ "multi-user.target" ];
         before = [
           "lldap.service"
-          "swag-directory-provision.service"
+          "firn-directory-provision.service"
           "authentik-secrets.service"
           "authentik-directory-source-setup.service"
         ];
@@ -128,7 +128,7 @@ pkgs.testers.runNixOSTest {
       systemd.services.lldap.requires = [ "test-secrets.service" ];
       systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
 
-      services.swag.directory = {
+      services.firn.directory = {
         enable = true;
         baseDn = "dc=example,dc=com";
         adminPasswordFile = "/run/test-secrets/lldap-admin";
@@ -142,7 +142,7 @@ pkgs.testers.runNixOSTest {
         };
       };
 
-      services.swag.authentik = {
+      services.firn.authentik = {
         enable = true;
         secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";
         bootstrap = {
@@ -185,7 +185,7 @@ pkgs.testers.runNixOSTest {
         return json.loads(machine.succeed(f"{flow} {quoted}").strip().splitlines()[-1])
 
     def invite(name, groups):
-        flow_pk = get("/flows/instances/?slug=swag-enrollment")["results"][0]["pk"]
+        flow_pk = get("/flows/instances/?slug=firn-enrollment")["results"][0]["pk"]
         return post("/stages/invitation/invitations/", {
             "name": name, "single_use": True, "flow": flow_pk,
             "fixed_data": {"groups": groups},
@@ -198,13 +198,13 @@ pkgs.testers.runNixOSTest {
         )
         return sorted(l.split(": ", 1)[1] for l in out.splitlines() if l.startswith("cn: "))
 
-    machine.wait_for_unit("swag-directory-provision.service")
+    machine.wait_for_unit("firn-directory-provision.service")
     machine.wait_for_unit("authentik.service")
     machine.wait_for_open_port(9000, timeout=600)
     machine.wait_for_unit("authentik-directory-source-setup.service", timeout=600)
     try:
         machine.wait_until_succeeds(
-            f"curl -sf {auth} '{api}/flows/instances/?slug=swag-enrollment' | jq -e '.results | length == 1'",
+            f"curl -sf {auth} '{api}/flows/instances/?slug=firn-enrollment' | jq -e '.results | length == 1'",
             timeout=180,
         )
     except Exception:
@@ -213,7 +213,7 @@ pkgs.testers.runNixOSTest {
             "/tmp/ak-pipe shell -c '"
             "from authentik.blueprints.models import BlueprintInstance\n"
             "from authentik.blueprints.v1.importer import Importer\n"
-            "valid, logs = Importer.from_string(BlueprintInstance(path=\"swag-enrollment.yaml\").retrieve()).validate()\n"
+            "valid, logs = Importer.from_string(BlueprintInstance(path=\"firn-enrollment.yaml\").retrieve()).validate()\n"
             "print(\"VALID\", valid)\n"
             "[print(\"BPLOG\", l) for l in logs]\n"
             "' 2>&1 | grep -E 'VALID|BPLOG|Error|error' | tail -40",
@@ -226,16 +226,16 @@ pkgs.testers.runNixOSTest {
     )
 
     with subtest("without an invitation the flow is closed"):
-        ch = run_flow("enroll", "swag-enrollment", "-", "mallory", "M", "m@example.com", "mallory-password-1")
+        ch = run_flow("enroll", "firn-enrollment", "-", "mallory", "M", "m@example.com", "mallory-password-1")
         assert ch["component"] == "ak-stage-access-denied", ch
 
     with subtest("the form reports a taken username and a short password, and creates nothing"):
         token = invite("bob-invite", ["git-users"])
-        ch = run_flow("enroll", "swag-enrollment", token, "alice", "Bob", "bob@example.com", bob_pw)
+        ch = run_flow("enroll", "firn-enrollment", token, "alice", "Bob", "bob@example.com", bob_pw)
         assert ch["component"] == "ak-stage-prompt" and ch.get("response_errors"), ch
         # The invitation was spent on that visit; use a fresh one.
         token = invite("bob-invite-2", ["git-users"])
-        ch = run_flow("enroll", "swag-enrollment", token, "bob", "Bob", "bob@example.com", "short")
+        ch = run_flow("enroll", "firn-enrollment", token, "bob", "Bob", "bob@example.com", "short")
         assert ch["component"] == "ak-stage-prompt" and "12 characters" in json.dumps(ch["response_errors"]), ch
         machine.fail(f"ldapwhoami {ldap} -D uid=bob,ou=people,{base_dn} -w short")
 
@@ -248,14 +248,14 @@ pkgs.testers.runNixOSTest {
             "/tmp/ak-pipe shell -c 'exec(open(\"${holdSyncLock}\").read())' >/tmp/hold.log 2>&1 </dev/null &"
         )
         machine.wait_until_succeeds("grep -q 'SYNC LOCK HELD' /tmp/hold.log", timeout=120)
-        ch = run_flow("enroll", "swag-enrollment", token, "bob", "Bob", "bob@example.com", bob_pw)
+        ch = run_flow("enroll", "firn-enrollment", token, "bob", "Bob", "bob@example.com", bob_pw)
         assert ch["component"] == "ak-stage-prompt", ch
         assert "ready" in json.dumps(ch["fields"]), ch
         machine.succeed(f"ldapwhoami {ldap} -D uid=bob,ou=people,{base_dn} -w {bob_pw}")
         assert groups_of("bob") == ["git-users", "members"], groups_of("bob")
 
     with subtest("a used invitation can't be used again"):
-        ch = run_flow("enroll", "swag-enrollment", token, "bob2", "Bob", "bob2@example.com", bob_pw)
+        ch = run_flow("enroll", "firn-enrollment", token, "bob2", "Bob", "bob2@example.com", bob_pw)
         assert ch["component"] == "ak-stage-access-denied", ch
 
     with subtest("the account syncs into Authentik and can log in"):
@@ -282,7 +282,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("an invitation can't grant a group outside grantableGroups"):
         token = invite("eve-invite", ["staff"])
-        ch = run_flow("enroll", "swag-enrollment", token, "eve", "Eve", "eve@example.com", "eve-chosen-password-1")
+        ch = run_flow("enroll", "firn-enrollment", token, "eve", "Eve", "eve@example.com", "eve-chosen-password-1")
         assert ch["component"] == "ak-stage-access-denied", ch
         machine.fail(f"ldapwhoami {ldap} -D uid=eve,ou=people,{base_dn} -w eve-chosen-password-1")
 
@@ -293,15 +293,15 @@ pkgs.testers.runNixOSTest {
             " \"email\": \"carol@example.com\", \"password\": \"carol-password-12\","
             " \"groups\": [\"lldap_admin\"]}'"
             " | systemd-run --wait --pipe --quiet -p DynamicUser=yes"
-            " -p SupplementaryGroups=swag-directory-enroll-clients"
+            " -p SupplementaryGroups=firn-directory-enroll-clients"
             " ${pkgs.python3}/bin/python3 -I ${socketClient}"
         )
         assert json.loads(out)["ok"] is False, out
         machine.fail(f"ldapwhoami {ldap} -D uid=carol,ou=people,{base_dn} -w carol-password-12")
 
     with subtest("a name an app still holds is taken; a write in progress is not read"):
-        machine.succeed("printf 'Heldname\\n' > /run/swag-directory/held-names/someapp")
-        machine.succeed("printf 'dotname\\n' > /run/swag-directory/held-names/.someapp.tmp")
+        machine.succeed("printf 'Heldname\\n' > /run/firn-directory/held-names/someapp")
+        machine.succeed("printf 'dotname\\n' > /run/firn-directory/held-names/.someapp.tmp")
 
         def check(username):
             return json.loads(machine.succeed(
@@ -309,14 +309,14 @@ pkgs.testers.runNixOSTest {
                 " \"email\": \"" + username + "@example.com\", \"password\": \"long-enough-pw-1\","
                 " \"groups\": []}'"
                 " | systemd-run --wait --pipe --quiet -p DynamicUser=yes"
-                " -p SupplementaryGroups=swag-directory-enroll-clients"
+                " -p SupplementaryGroups=firn-directory-enroll-clients"
                 " ${pkgs.python3}/bin/python3 -I ${socketClient}"
             ))
 
         held = check("heldname")
         assert held == {"ok": False, "error": "That username is taken."}, held
         assert check("dotname")["ok"] is True
-        machine.succeed("rm /run/swag-directory/held-names/someapp /run/swag-directory/held-names/.someapp.tmp")
+        machine.succeed("rm /run/firn-directory/held-names/someapp /run/firn-directory/held-names/.someapp.tmp")
 
     with subtest("no password appears on a command line or in the journal"):
         machine.fail(f"ps -eo args | grep -F -e {bob_pw} -e admin-password-1 | grep -v grep")

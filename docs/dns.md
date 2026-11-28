@@ -1,6 +1,6 @@
 # dns
 
-`nixosModules.dns` · options under `services.swag.dns`
+`nixosModules.dns` · options under `services.firn.dns`
 
 A dnsmasq resolver for your LAN. It answers an internal zone under a domain
 you own (`lan.example.com` for `example.com`) with this host's address,
@@ -9,7 +9,7 @@ the host gets a name with no per-service record: `wiki.lan.example.com`,
 `auth.lan.example.com`, anything you register with [web](web.md).
 
 ```nix
-services.swag.dns = {
+services.firn.dns = {
   enable = true;
   domain = "example.com";            # a domain you own
   address = "192.168.1.10";          # this host on the LAN
@@ -40,7 +40,7 @@ unicast names under it resolve unreliably.
 themselves, or a public name you want answered locally.
 
 ```nix
-services.swag.dns.extraRecords = {
+services.firn.dns.extraRecords = {
   "printer.lan.example.com" = "192.168.1.50";
 };
 ```

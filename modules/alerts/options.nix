@@ -4,7 +4,7 @@ let
   inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
 in
 {
-  options.services.swag.alerts = {
+  options.services.firn.alerts = {
     enable = mkEnableOption ''
       alerts when a unit fails: one message when it starts failing, none
       while it keeps failing, and one when it succeeds again'';
@@ -38,12 +38,12 @@ in
 
     scope = mkOption {
       type = types.enum [
-        "swag"
+        "firn"
         "all"
       ];
-      default = "swag";
+      default = "firn";
       description = ''
-        Which units to watch. "swag": the stack's own units on this host
+        Which units to watch. "firn": the stack's own units on this host
         (directory, Authentik, app accounts, certificates, nginx, dnsmasq,
         the tunnel, state setup) plus `units`. "all": every service on the
         host, the ones you write included.
@@ -57,7 +57,7 @@ in
         "restic-backups-daily.service"
         "wiki.service"
       ];
-      description = "More units to watch with scope = \"swag\".";
+      description = "More units to watch with scope = \"firn\".";
     };
 
     journalLines = mkOption {

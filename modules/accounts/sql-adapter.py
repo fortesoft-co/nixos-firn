@@ -2,7 +2,7 @@
 
   sql-adapter.py <config.json> <op> [args...]
 
-The config (non-secret, from services.swag.accounts.<app>.sql) names the
+The config (non-secret, from services.firn.accounts.<app>.sql) names the
 database (sqlite3 file, or postgres through psql over a local socket) and
 the SQL for each op. Ops without SQL aren't offered in describe.
 

@@ -7,13 +7,13 @@
 }:
 with lib;
 let
-  hasDirectory = options.services ? swag.directory && config.services.swag.directory.enable;
+  hasDirectory = options.services ? firn.directory && config.services.firn.directory.enable;
   ds =
-    if options.services ? swag.authentik then config.services.swag.authentik.directorySource else null;
+    if options.services ? firn.authentik then config.services.firn.authentik.directorySource else null;
   # Also while idAttribute is null: the map isn't written then, and a
   # configured but missing map makes the run check nobody, rather than
   # compare Authentik's hashed IDs with the directory's and block everyone.
-  hasSubjectMap = ds != null && config.services.swag.authentik.enable && ds.enable;
+  hasSubjectMap = ds != null && config.services.firn.authentik.enable && ds.enable;
 
   statements = types.coercedTo types.str singleton (types.listOf types.str);
 
@@ -135,7 +135,7 @@ let
               "${directory.groupMembers}/${config.accessGroup}"
             else
               null;
-          defaultText = literalExpression ''"''${config.services.swag.directory.groupMembers}/''${accessGroup}"'';
+          defaultText = literalExpression ''"''${config.services.firn.directory.groupMembers}/''${accessGroup}"'';
           description = ''
             File of "<directory ID> <username>" lines, one per member of
             accessGroup. Defaults to the directory's file on this host.
@@ -145,7 +145,7 @@ let
         subjectMap = mkOption {
           type = types.nullOr types.str;
           default = if hasSubjectMap then ds.subjectMap else null;
-          defaultText = literalExpression "config.services.swag.authentik.directorySource.subjectMap, when Authentik syncs a directory on this host";
+          defaultText = literalExpression "config.services.firn.authentik.directorySource.subjectMap, when Authentik syncs a directory on this host";
           description = ''
             File of "<old ID> <new ID>" lines. An account known by an old ID
             counts as the new one and, when the adapter can link, is linked
@@ -158,7 +158,7 @@ let
         heldNamesFile = mkOption {
           type = types.nullOr types.str;
           default = if hasDirectory then "${directory.enrollment.heldNamesDir}/${name}" else null;
-          defaultText = literalExpression ''"''${config.services.swag.directory.enrollment.heldNamesDir}/<name>"'';
+          defaultText = literalExpression ''"''${config.services.firn.directory.enrollment.heldNamesDir}/<name>"'';
           description = ''
             Where the names the app holds are published, for enrollment to
             refuse. Replaced whole, only when it changed. null = don't
@@ -191,7 +191,7 @@ let
           description = ''
             Settings for the unit the run and the adapter share: the user
             that can reach the app, credentials (LoadCredential), writable
-            paths. Defaults to the swag-accounts system user and a hardened sandbox.
+            paths. Defaults to the firn-accounts system user and a hardened sandbox.
           '';
         };
 
@@ -231,17 +231,17 @@ let
     }
   );
 
-  directory = config.services.swag.directory;
+  directory = config.services.firn.directory;
 in
 {
-  options.services.swag.accounts = mkOption {
+  options.services.firn.accounts = mkOption {
     type = types.attrsOf appType;
     default = { };
     description = ''
       Apps whose own accounts follow the directory: accounts of people who
       left the access group are blocked, accounts known by an old ID are
       linked to the new one, and the names the app holds are kept from
-      sign-up. One unit per app, swag-accounts-<name>.
+      sign-up. One unit per app, firn-accounts-<name>.
     '';
   };
 }

@@ -5,20 +5,20 @@
 # native authentik server + worker + migrate (DynamicUser, StateDirectory), an
 # optional local postgres, the proxy outpost (nginx forward auth) and LDAP
 # outpost (for apps that bind LDAP), secrets assembled from runtime files, and an admin web
-# UI fronted by swag web (NOT upstream's services.authentik.nginx, which
+# UI fronted by firn web (NOT upstream's services.authentik.nginx, which
 # this module leaves off). State is relocatable to an external drive via a bind
 # mount.
 #
-# nixos-swag's flake imports the upstream module together with this one
+# nixos-firn's flake imports the upstream module together with this one
 # (nixosModules.authentik), so services.authentik.* is always defined. To pin
 # upstream yourself, override the input:
 #
-#   inputs.nixos-swag.inputs.authentik-nix.follows = "authentik-nix";
+#   inputs.nixos-firn.inputs.authentik-nix.follows = "authentik-nix";
 #
-#   { nixos-swag, ... }: {
-#     imports = [ nixos-swag.nixosModules.authentik ];
-#     services.swag.authentik.enable = true;
-#     services.swag.authentik.secrets.AUTHENTIK_SECRET_KEY = config.age.secrets.authentik-secret-key.path;
+#   { nixos-firn, ... }: {
+#     imports = [ nixos-firn.nixosModules.authentik ];
+#     services.firn.authentik.enable = true;
+#     services.firn.authentik.secrets.AUTHENTIK_SECRET_KEY = config.age.secrets.authentik-secret-key.path;
 #   }
 {
   config,
@@ -29,7 +29,7 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.authentik;
+  cfg = config.services.firn.authentik;
   state = import ../../lib/state.nix { inherit lib pkgs; };
 
   settingsFormat = pkgs.formats.yaml { };
@@ -76,19 +76,19 @@ let
   hasUsers = cfg.users != { };
   hasUserPasswords = any (u: u.passwordFile != null) (attrValues cfg.users);
 
-  # swag web provides the nginx backbone + the services.swag.web.vhosts map
-  # the admin UI registers with. swag dns provides the internal zone the
-  # admin subdomain is derived from. Both via guarded `options.services ? swag.<module>`
+  # firn web provides the nginx backbone + the services.firn.web.vhosts map
+  # the admin UI registers with. firn dns provides the internal zone the
+  # admin subdomain is derived from. Both via guarded `options.services ? firn.<module>`
   # checks so a host without them doesn't force the cfg namespace.
   # Integration blocks are wrapped in optionalAttrs on the option's existence
   # (options never depend on config, so no recursion): a false mkIf still
   # counts as a definition, which fails when the other module isn't imported.
-  webDeclared = options.services ? swag.web;
-  hasLocalweb = options.services ? swag.web && config.services.swag.web.enable;
-  hasLocaldns = options.services ? swag.dns && config.services.swag.dns.enable;
+  webDeclared = options.services ? firn.web;
+  hasLocalweb = options.services ? firn.web && config.services.firn.web.enable;
+  hasLocaldns = options.services ? firn.dns && config.services.firn.dns.enable;
   hasCloudflared = options.services ? cloudflared && config.services.cloudflared.enable;
-  directoryDeclared = options.services ? swag.directory;
-  hasDirectory = directoryDeclared && config.services.swag.directory.enable;
+  directoryDeclared = options.services ? firn.directory;
+  hasDirectory = directoryDeclared && config.services.firn.directory.enable;
 
   # LDAP source for the directory: a blueprint for the source itself (raw
   # YAML for the !Find tags) plus a oneshot that stores the bind password,
@@ -98,12 +98,12 @@ let
   findLdapMapping =
     m: "!Find [authentik_sources_ldap.ldapsourcepropertymapping, [managed, goauthentik.io/sources/ldap/${m}]]";
   q = builtins.toJSON;
-  directorySourceBlueprint = pkgs.writeText "swag-directory-source.yaml" (
+  directorySourceBlueprint = pkgs.writeText "firn-directory-source.yaml" (
     concatStringsSep "\n" (
       [
         "version: 1"
         "metadata:"
-        "  name: swag-directory-source"
+        "  name: firn-directory-source"
         "  labels:"
         "    blueprints.goauthentik.io/instantiate: \"true\""
         "entries:"
@@ -115,10 +115,10 @@ let
           "  - model: authentik_sources_ldap.ldapsourcepropertymapping"
           "    id: directory-id"
           "    identifiers:"
-          "      name: \"swag: directory ID\""
+          "      name: \"firn: directory ID\""
           "    state: present"
           "    attrs:"
-          "      name: \"swag: directory ID\""
+          "      name: \"firn: directory ID\""
           "      expression: |"
         ]
         ++ map (l: "        ${l}") [
@@ -172,7 +172,7 @@ let
   );
 
   # The local subdomain server_name for the admin UI vhost: "auth" under the
-  # swag dns internal zone. null when swag dns is absent AND no explicit
+  # firn dns internal zone. null when firn dns is absent AND no explicit
   # dashboard.domain — then there's no local vhost (public access via
   # dashboard.publicDomain + cloudflared, or the host sets up nginx manually).
   # A let binding, not a config contribution, so it cannot recurse (see the
@@ -181,14 +181,14 @@ let
     if cfg.dashboard.domain != null
     then cfg.dashboard.domain
     else if hasLocaldns
-    then "auth.${config.services.swag.dns.internalDomain}"
+    then "auth.${config.services.firn.dns.internalDomain}"
     else null;
 
   # Whether the local admin vhost terminates TLS — read from the vhost, so a
-  # host that sets services.swag.web.vhosts.<domain>.tls directly counts too.
+  # host that sets services.firn.web.vhosts.<domain>.tls directly counts too.
   localTls =
     hasLocalweb && effectiveDomain != null
-    && (config.services.swag.web.vhosts.${effectiveDomain}.tls or false);
+    && (config.services.firn.web.vhosts.${effectiveDomain}.tls or false);
 
   # Env files assembled by the authentik-secrets oneshot from the runtime
   # secret files (raw values → `KEY=value` lines). systemd loads EnvironmentFile as
@@ -241,21 +241,21 @@ let
   # Delete guard (directory source on): a DELETE of a user that came from
   # the directory is refused with a message the admin UI shows; the
   # directory decides who exists (remove people there, deactivate them here,
-  # or swag-authentik-reset-user to rebuild their Authentik side). nginx asks
-  # swag-authentik-delete-check first; other methods on the path pass at
+  # or firn-authentik-reset-user to rebuild their Authentik side). nginx asks
+  # firn-authentik-delete-check first; other methods on the path pass at
   # once. Not a security boundary: the API port and `ak shell` on the host
   # skip nginx. It catches the admin-UI click.
-  deleteCheckSocket = "/run/swag-authentik/delete-check.sock";
+  deleteCheckSocket = "/run/firn-authentik/delete-check.sock";
   deleteGuardLocations = optionalAttrs ds.enable {
     "~ ^/api/v3/core/users/[0-9]+/$" = {
       proxyPass = "http://127.0.0.1:9000";
       recommendedProxySettings = true;
       extraConfig = ''
-        auth_request /_swag/user-delete-check;
-        error_page 403 = @swag_user_delete_refused;
+        auth_request /_firn/user-delete-check;
+        error_page 403 = @firn_user_delete_refused;
       '';
     };
-    "= /_swag/user-delete-check" = {
+    "= /_firn/user-delete-check" = {
       extraConfig = ''
         internal;
         proxy_pass http://unix:${deleteCheckSocket}:/;
@@ -266,15 +266,15 @@ let
         proxy_read_timeout 60s;
       '';
     };
-    "@swag_user_delete_refused" = {
+    "@firn_user_delete_refused" = {
       extraConfig = ''
         default_type application/json;
-        return 403 '{"detail": "This user comes from the directory. Remove them there (lldap) and they leave Authentik too; to lock them out, deactivate them here; to rebuild their Authentik side, run swag-authentik-reset-user on the host."}';
+        return 403 '{"detail": "This user comes from the directory. Remove them there (lldap) and they leave Authentik too; to lock them out, deactivate them here; to rebuild their Authentik side, run firn-authentik-reset-user on the host."}';
       '';
     };
   };
 
-  # The public login vhost: the admin vhost made public on swag web (TLS,
+  # The public login vhost: the admin vhost made public on firn web (TLS,
   # local record, tunnel ingress, client address from the tunnel's header),
   # with the admin interface refused to tunnel requests (cloudflared sets
   # CF-Connecting-IP and Cloudflare overwrites any client-supplied one; LAN
@@ -313,7 +313,7 @@ let
     [
       "version: 1"
       "metadata:"
-      "  name: swag-mfa"
+      "  name: firn-mfa"
       "  labels:"
       "    blueprints.goauthentik.io/instantiate: \"true\""
       "entries:"
@@ -344,7 +344,7 @@ let
   # within seconds. The flow has no user_write stage: Authentik learns about
   # the account from the directory, like every other one.
   en = cfg.enrollment;
-  dirEn = config.services.swag.directory.enrollment;
+  dirEn = config.services.firn.directory.enrollment;
   indentLines = n: s: concatMapStringsSep "\n" (l: if l == "" then "" else "${fixedWidthString n " " ""}${l}") (splitString "\n" s);
   # Python shared by the two policies: ask the directory, get its answer.
   enrollCall = ''
@@ -373,7 +373,7 @@ let
             s.close()
             return json.loads(buf)
         except Exception as e:
-            ak_logger.warning("swag enrollment: directory unreachable", error=str(e))
+            ak_logger.warning("firn enrollment: directory unreachable", error=str(e))
             return {"ok": False, "error": "The account could not be created. Please try again later."}
   '';
   enrollCheckExpression = enrollCall + ''
@@ -413,7 +413,7 @@ let
             for delay in (None, 30000, 120000):
                 ldap_sync.send_with_options(args=(str(source.pk),), delay=delay)
     except Exception as e:
-        ak_logger.warning("swag enrollment: could not queue a directory sync", error=str(e))
+        ak_logger.warning("firn enrollment: could not queue a directory sync", error=str(e))
     return False
   '';
   accessExpression = ''
@@ -432,7 +432,7 @@ let
     "  - model: authentik_stages_prompt.prompt"
     "    id: ${id}"
     "    identifiers:"
-    "      name: swag-enrollment-field-${id}"
+    "      name: firn-enrollment-field-${id}"
     "    attrs:"
     "      field_key: ${key}"
     "      label: ${q label}"
@@ -471,18 +471,18 @@ let
     [
       "version: 1"
       "metadata:"
-      "  name: swag-enrollment"
+      "  name: firn-enrollment"
       "  labels:"
       "    blueprints.goauthentik.io/instantiate: \"true\""
       "entries:"
     ]
     ++ metaApply "Default - Authentication flow"
-    ++ expressionPolicy "check" "swag-enrollment-check" enrollCheckExpression
-    ++ expressionPolicy "create-failed" "swag-enrollment-create" enrollCreateExpression
-    ++ expressionPolicy "invited" "swag-enrollment-invited" ''
+    ++ expressionPolicy "check" "firn-enrollment-check" enrollCheckExpression
+    ++ expressionPolicy "create-failed" "firn-enrollment-create" enrollCreateExpression
+    ++ expressionPolicy "invited" "firn-enrollment-invited" ''
       return bool(request.context.get("invitation_in_effect"))
     ''
-    ++ expressionPolicy "access" "swag-access-group" accessExpression
+    ++ expressionPolicy "access" "firn-access-group" accessExpression
     ++ promptField "username" "username" "Username" "username" 0 [ ]
     ++ promptField "name" "name" "Name" "text" 1 [ ]
     ++ promptField "email" "email" "Email" "email" 2 [ ]
@@ -494,38 +494,38 @@ let
       "  - model: authentik_stages_invitation.invitationstage"
       "    id: invitation"
       "    identifiers:"
-      "      name: swag-enrollment-invitation"
+      "      name: firn-enrollment-invitation"
       "    attrs:"
       "      continue_flow_without_invitation: ${boolToString en.signup}"
       "  - model: authentik_stages_prompt.promptstage"
       "    id: details"
       "    identifiers:"
-      "      name: swag-enrollment-details"
+      "      name: firn-enrollment-details"
       "    attrs:"
       "      fields: [!KeyOf username, !KeyOf name, !KeyOf email, !KeyOf password, !KeyOf password-repeat]"
       "      validation_policies: [!KeyOf check]"
       "  - model: authentik_stages_deny.denystage"
       "    id: failed"
       "    identifiers:"
-      "      name: swag-enrollment-failed"
+      "      name: firn-enrollment-failed"
       "    attrs:"
       "      deny_message: \"Your account could not be created.\""
       "  - model: authentik_stages_prompt.promptstage"
       "    id: done-active-stage"
       "    identifiers:"
-      "      name: swag-enrollment-done-active"
+      "      name: firn-enrollment-done-active"
       "    attrs:"
       "      fields: [!KeyOf done-active]"
       "  - model: authentik_stages_prompt.promptstage"
       "    id: done-pending-stage"
       "    identifiers:"
-      "      name: swag-enrollment-done-pending"
+      "      name: firn-enrollment-done-pending"
       "    attrs:"
       "      fields: [!KeyOf done-pending]"
       "  - model: authentik_stages_deny.denystage"
       "    id: pending"
       "    identifiers:"
-      "      name: swag-access-pending"
+      "      name: firn-access-pending"
       "    attrs:"
       "      deny_message: ${q en.pendingMessage}"
       "  - model: authentik_flows.flow"
@@ -571,7 +571,7 @@ let
     ]
   );
 
-  # nginx forward auth against the proxy outpost, expressed through swag
+  # nginx forward auth against the proxy outpost, expressed through firn
   # web's generic vhost hooks (see the Forward-auth block below).
   outpostUrl = "http://${cfg.outposts.proxy.listenHTTP}";
   forwardAuthVhost = {
@@ -858,9 +858,9 @@ print(f"source {slug}: sync queued")
     "WorkingDirectory"
   ];
 
-  resetUser = pkgs.writeShellScriptBin "swag-authentik-reset-user" ''
+  resetUser = pkgs.writeShellScriptBin "firn-authentik-reset-user" ''
     set -euo pipefail
-    usage() { echo "usage: swag-authentik-reset-user [--yes] <username>" >&2; exit 2; }
+    usage() { echo "usage: firn-authentik-reset-user [--yes] <username>" >&2; exit 2; }
     yes=
     if [ "''${1:-}" = --yes ]; then yes=1; shift; fi
     [ $# -eq 1 ] || usage
@@ -895,7 +895,7 @@ print(f"source {slug}: sync queued")
     [
       "version: 1"
       "metadata:"
-      "  name: swag-proxy-apps"
+      "  name: firn-proxy-apps"
       "  labels:"
       "    blueprints.goauthentik.io/instantiate: \"true\""
       "entries:"
@@ -970,7 +970,7 @@ print(f"source {slug}: sync queued")
     [
       "version: 1"
       "metadata:"
-      "  name: swag-oidc-clients"
+      "  name: firn-oidc-clients"
       "  labels:"
       "    blueprints.goauthentik.io/instantiate: \"true\""
       "entries:"
@@ -1064,15 +1064,15 @@ print(f"source {slug}: sync queued")
         else "cp ${v} $out/$(basename ${v})"
       ) cfg.blueprints)}
       # Auto-generated proxy-apps blueprint
-      ${optionalString hasProxyApps "cp ${proxyAppsBlueprint}/proxy-apps.yaml $out/swag-proxy-apps.yaml"}
+      ${optionalString hasProxyApps "cp ${proxyAppsBlueprint}/proxy-apps.yaml $out/firn-proxy-apps.yaml"}
       # MFA on the default login flow
-      ${optionalString mfa.enforce "cp ${pkgs.writeText "swag-mfa.yaml" mfaBlueprintYaml} $out/swag-mfa.yaml"}
+      ${optionalString mfa.enforce "cp ${pkgs.writeText "firn-mfa.yaml" mfaBlueprintYaml} $out/firn-mfa.yaml"}
       # OIDC client registry
-      ${optionalString hasOidcClients "cp ${pkgs.writeText "swag-oidc-clients.yaml" oidcClientsBlueprintYaml} $out/swag-oidc-clients.yaml"}
+      ${optionalString hasOidcClients "cp ${pkgs.writeText "firn-oidc-clients.yaml" oidcClientsBlueprintYaml} $out/firn-oidc-clients.yaml"}
       # Directory LDAP source
-      ${optionalString ds.enable "cp ${directorySourceBlueprint} $out/swag-directory-source.yaml"}
+      ${optionalString ds.enable "cp ${directorySourceBlueprint} $out/firn-directory-source.yaml"}
       # Enrollment flow and the login gate
-      ${optionalString en.enable "cp ${pkgs.writeText "swag-enrollment.yaml" enrollmentBlueprintYaml} $out/swag-enrollment.yaml"}
+      ${optionalString en.enable "cp ${pkgs.writeText "firn-enrollment.yaml" enrollmentBlueprintYaml} $out/firn-enrollment.yaml"}
     '';
 in
 {
@@ -1084,47 +1084,47 @@ in
   config = mkIf cfg.enable (mkMerge [
     {
       warnings = optional (publicDomain != null && !hasCloudflared)
-        "services.swag.authentik.dashboard.publicDomain is set without cloudflared on this host: no tunnel ingress is created, so expose ${publicDomain} yourself (and requests can't be told apart from LAN ones, so the admin interface stays reachable).";
+        "services.firn.authentik.dashboard.publicDomain is set without cloudflared on this host: no tunnel ingress is created, so expose ${publicDomain} yourself (and requests can't be told apart from LAN ones, so the admin interface stays reachable).";
 
       assertions = [
         {
           assertion = cfg.environmentFile != null || cfg.secrets ? AUTHENTIK_SECRET_KEY;
-          message = "services.swag.authentik needs AUTHENTIK_SECRET_KEY — set services.swag.authentik.secrets.AUTHENTIK_SECRET_KEY (a runtime file holding `openssl rand -base64 60` output) or services.swag.authentik.environmentFile.";
+          message = "services.firn.authentik needs AUTHENTIK_SECRET_KEY — set services.firn.authentik.secrets.AUTHENTIK_SECRET_KEY (a runtime file holding `openssl rand -base64 60` output) or services.firn.authentik.environmentFile.";
         }
         {
           assertion = !(cfg.outposts.proxy.enable) || cfg.outposts.proxy.tokenKeyFile != null;
-          message = "services.swag.authentik.outposts.proxy.enable requires outposts.proxy.tokenKeyFile (a runtime file containing the raw token key).";
+          message = "services.firn.authentik.outposts.proxy.enable requires outposts.proxy.tokenKeyFile (a runtime file containing the raw token key).";
         }
         {
           assertion = !(cfg.outposts.ldap.enable) || cfg.outposts.ldap.tokenKeyFile != null;
-          message = "services.swag.authentik.outposts.ldap.enable requires outposts.ldap.tokenKeyFile (a runtime file containing the raw token key).";
+          message = "services.firn.authentik.outposts.ldap.enable requires outposts.ldap.tokenKeyFile (a runtime file containing the raw token key).";
         }
         {
           assertion = cfg.apps == { } || cfg.outposts.proxy.enable;
-          message = "services.swag.authentik.apps requires outposts.proxy.enable + outposts.proxy.tokenKeyFile — apps are auto-assigned to the proxy outpost via blueprint.";
+          message = "services.firn.authentik.apps requires outposts.proxy.enable + outposts.proxy.tokenKeyFile — apps are auto-assigned to the proxy outpost via blueprint.";
         }
         {
           assertion = cfg.dashboard.publicDomain == null || hasLocalweb;
-          message = "services.swag.authentik.dashboard.publicDomain requires swag web (services.swag.web) on the host — the admin UI is fronted by nginx, not exposed directly.";
+          message = "services.firn.authentik.dashboard.publicDomain requires firn web (services.firn.web) on the host — the admin UI is fronted by nginx, not exposed directly.";
         }
         {
           assertion = intersectLists (attrNames cfg.oidcClients) (attrNames cfg.apps ++ attrNames cfg.providerSecrets) == [ ];
-          message = "services.swag.authentik.oidcClients: slugs must not reuse a name from services.swag.authentik.apps or providerSecrets (provider names are unique).";
+          message = "services.firn.authentik.oidcClients: slugs must not reuse a name from services.firn.authentik.apps or providerSecrets (provider names are unique).";
         }
         {
           assertion = !hasOidcClients || cfg.url != null;
-          message = "services.swag.authentik.oidcClients needs services.swag.authentik.url (the base URL clients reach Authentik at); it defaults only when the admin UI has a local domain.";
+          message = "services.firn.authentik.oidcClients needs services.firn.authentik.url (the base URL clients reach Authentik at); it defaults only when the admin UI has a local domain.";
         }
         {
           assertion = !(cfg.bootstrap.passwordFile != null && cfg.bootstrap.passwordHashFile != null);
-          message = "services.swag.authentik.bootstrap: set passwordFile OR passwordHashFile, not both (authentik errors if AUTHENTIK_BOOTSTRAP_PASSWORD and AUTHENTIK_BOOTSTRAP_PASSWORD_HASH are both set).";
+          message = "services.firn.authentik.bootstrap: set passwordFile OR passwordHashFile, not both (authentik errors if AUTHENTIK_BOOTSTRAP_PASSWORD and AUTHENTIK_BOOTSTRAP_PASSWORD_HASH are both set).";
         }
       ];
     }
 
     # ── Base URL for OIDC clients ───────────────────────────────────────────
     (mkIf (publicDomain != null || effectiveDomain != null) {
-      services.swag.authentik.url = mkDefault (
+      services.firn.authentik.url = mkDefault (
         if publicDomain != null then
           "https://${publicDomain}"
         else
@@ -1232,9 +1232,9 @@ in
     # The password oneshot runs after the worker and uses check_password to
     # skip no-op rehashes.
     (mkIf hasUsers {
-      services.swag.authentik.blueprints."swag-users" = {
+      services.firn.authentik.blueprints."firn-users" = {
         version = 1;
-        metadata.name = "swag-users";
+        metadata.name = "firn-users";
         metadata.labels."blueprints.goauthentik.io/instantiate" = "true";
         entries = flatten (mapAttrsToList (name: u: [{
           model = "authentik_core.user";
@@ -1246,7 +1246,7 @@ in
             type = u.type;
             path = "users";
           };
-        }]) config.services.swag.authentik.users);
+        }]) config.services.firn.authentik.users);
       };
 
       systemd.services.authentik-user-password-setup = mkIf hasUserPasswords {
@@ -1375,9 +1375,9 @@ in
       }
     ]))
 
-    # ── Admin UI: local subdomain vhost via swag web ───────────────
+    # ── Admin UI: local subdomain vhost via firn web ───────────────
     (optionalAttrs webDeclared (mkIf (hasLocalweb && effectiveDomain != null) {
-      services.swag.web.vhosts.${effectiveDomain} =
+      services.firn.web.vhosts.${effectiveDomain} =
         if publicDomain != null && publicDomain != effectiveDomain then
           {
             # One login hostname: passkeys are bound to the name they were
@@ -1391,9 +1391,9 @@ in
           adminVhost // { tls = mkDefault cfg.dashboard.tls; };
     }))
 
-    # ── Public login: a public vhost (swag web adds the record and ingress) ─
+    # ── Public login: a public vhost (firn web adds the record and ingress) ─
     (optionalAttrs webDeclared (mkIf (hasLocalweb && publicDomain != null) {
-      services.swag.web.vhosts.${publicDomain} = publicVhost;
+      services.firn.web.vhosts.${publicDomain} = publicVhost;
     }))
 
     # ── Directory source: bind password + first sync ────────────────────────
@@ -1403,13 +1403,13 @@ in
         after = [
           "authentik-migrate.service"
           "authentik-worker.service"
-          "swag-directory-provision.service"
+          "firn-directory-provision.service"
         ];
         wantedBy = [ "multi-user.target" ];
         # Re-run (and so re-sync) whenever provisioning re-runs: a group
         # declared or a membership added reaches Authentik at once, not at
         # the next scheduled sync. That matters for the enrollment gate.
-        partOf = optional hasDirectory "swag-directory-provision.service";
+        partOf = optional hasDirectory "firn-directory-provision.service";
         restartTriggers = [ directorySourceBlueprint ];
         serviceConfig = {
           Type = "oneshot";
@@ -1428,7 +1428,7 @@ in
       systemd.tmpfiles.rules = [ "d ${dirOf ds.subjectMap} 0755 root root -" ];
       systemd.services.authentik-subject-map = {
         description = "Publish the directory IDs apps know users by";
-        after = [ "authentik-migrate.service" ] ++ optional hasDirectory "swag-directory-provision.service";
+        after = [ "authentik-migrate.service" ] ++ optional hasDirectory "firn-directory-provision.service";
         before = [ "authentik-directory-source-setup.service" ];
         wantedBy = [ "authentik-directory-source-setup.service" ];
         serviceConfig = {
@@ -1449,7 +1449,7 @@ in
     # ── Directory source: delete guard and reset command ────────────────────
     (mkIf ds.enable { environment.systemPackages = [ resetUser ]; })
     (mkIf (ds.enable && hasLocalweb) {
-      systemd.sockets.swag-authentik-delete-check = {
+      systemd.sockets.firn-authentik-delete-check = {
         description = "Authentik user-deletion check for nginx";
         wantedBy = [ "sockets.target" ];
         socketConfig = {
@@ -1461,7 +1461,7 @@ in
           MaxConnections = 8;
         };
       };
-      systemd.services."swag-authentik-delete-check@" = {
+      systemd.services."firn-authentik-delete-check@" = {
         description = "Check an Authentik user deletion";
         after = [ "authentik.service" ];
         serviceConfig = akServiceProperties // {
@@ -1496,16 +1496,16 @@ in
       };
     })
 
-    # ── Directory source: wire up swag directory on the same host ──────────
+    # ── Directory source: wire up firn directory on the same host ──────────
     # Connection defaults, and Authentik's bind account declared in the
     # directory with a config-owned password.
     (optionalAttrs directoryDeclared (mkIf (ds.enable && hasDirectory) {
-      services.swag.authentik.directorySource = {
-        url = mkDefault "ldap://127.0.0.1:${toString config.services.swag.directory.ldap.port}";
-        baseDn = mkDefault config.services.swag.directory.baseDn;
+      services.firn.authentik.directorySource = {
+        url = mkDefault "ldap://127.0.0.1:${toString config.services.firn.directory.ldap.port}";
+        baseDn = mkDefault config.services.firn.directory.baseDn;
       };
-      services.swag.directory.users.${ds.bindUser} = {
-        email = mkDefault "${ds.bindUser}@swag.invalid";
+      services.firn.directory.users.${ds.bindUser} = {
+        email = mkDefault "${ds.bindUser}@firn.invalid";
         displayName = mkDefault "Authentik";
         groups = [ (if ds.passwordWriteback then "lldap_password_manager" else "lldap_strict_readonly") ];
         passwordFile = ds.bindPasswordFile;
@@ -1517,14 +1517,14 @@ in
       assertions = [
         {
           assertion = hasDirectory && ds.enable;
-          message = "services.swag.authentik.enrollment needs services.swag.directory on this host and services.swag.authentik.directorySource.enable: accounts are created in the directory and reach Authentik through the sync.";
+          message = "services.firn.authentik.enrollment needs services.firn.directory on this host and services.firn.authentik.directorySource.enable: accounts are created in the directory and reach Authentik through the sync.";
         }
       ];
       # The policies run in the server; only it may reach the socket.
       systemd.services.authentik.serviceConfig.SupplementaryGroups = [ dirEn.clientGroup ];
     })
     (optionalAttrs directoryDeclared (mkIf (en.enable && hasDirectory) {
-      services.swag.directory = {
+      services.firn.directory = {
         groups.${en.accessGroup} = { };
         enrollment = {
           enable = true;
@@ -1540,13 +1540,13 @@ in
 
     # ── Forward-auth: gate app vhosts with the proxy outpost ────────────────
     # For each app in cfg.apps, the vhost matching app.host's hostname gets
-    # nginx auth_request wiring through swag web's generic hooks: the
+    # nginx auth_request wiring through firn web's generic hooks: the
     # subrequest on the root location (rootExtraConfig), the outpost
     # locations (extraLocations) and the login redirect on 401
     # (extraConfig). Several modules can contribute to the same vhost — the
     # app's own module sets host+port, this one adds the gate.
     (optionalAttrs webDeclared (mkIf (cfg.apps != { } && cfg.outposts.proxy.enable && hasLocalweb) {
-      services.swag.web.vhosts = genAttrs (mapAttrsToList (_: app:
+      services.firn.web.vhosts = genAttrs (mapAttrsToList (_: app:
         # Extract hostname from app.host URL (e.g. "http://hermes.lan.io" → "hermes.lan.io")
         builtins.head (builtins.match "https?://([^:/]+).*" app.host)
       ) cfg.apps) (_: forwardAuthVhost);

@@ -1,4 +1,4 @@
-# services.swag.web: a public vhost (local answer, tunnel ingress into
+# services.firn.web: a public vhost (local answer, tunnel ingress into
 # nginx) and the client's address behind the tunnel: believed from the
 # tunnel's side (loopback), ignored from anyone else. There is no network
 # for ACME here; nginx serves the placeholder self-signed certificates
@@ -25,7 +25,7 @@ let
   '';
 in
 pkgs.testers.runNixOSTest {
-  name = "swag-web";
+  name = "firn-web";
 
   nodes.server =
     { config, pkgs, ... }:
@@ -47,14 +47,14 @@ pkgs.testers.runNixOSTest {
         defaults.email = "admin@example.com";
       };
 
-      services.swag.dns = {
+      services.firn.dns = {
         enable = true;
         domain = "example.com";
         address = config.networking.primaryIPAddress;
         upstreamServers = [ "127.0.0.53" ];
       };
 
-      services.swag.web = {
+      services.firn.web = {
         enable = true;
         acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = "/run/dns-token";
         vhosts."app.example.com" = {
@@ -103,8 +103,8 @@ pkgs.testers.runNixOSTest {
       serverIp = server.networking.primaryIPAddress;
     in
     assert ingressOk;
-    assert server.services.swag.web.vhosts."app.example.com".tls;
-    assert !server.services.swag.web.vhosts."lan-only.lan.example.com".public;
+    assert server.services.firn.web.vhosts."app.example.com".tls;
+    assert !server.services.firn.web.vhosts."lan-only.lan.example.com".public;
     ''
       import json
 

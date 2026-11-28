@@ -7,7 +7,7 @@
 # Everything that asks "which users came from the directory" goes by those
 # connections (the subject map, the removal of deleted users), so such a
 # user would be invisible to them. This saves the connection the sync would
-# have: same identifier (swag's source uses uid for both the identifier and
+# have: same identifier (firn's source uses uid for both the identifier and
 # the username), same user, matched by username exactly as the sync does.
 from authentik.core.models import User
 from authentik.sources.ldap.models import UserLDAPSourceConnection, flatten

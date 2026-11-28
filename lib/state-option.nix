@@ -1,14 +1,14 @@
-# services.swag.stateDir, imported by every module by path (the module
+# services.firn.stateDir, imported by every module by path (the module
 # system imports one file once, so any combination of modules works).
 { lib, ... }:
 with lib;
 {
-  options.services.swag.stateDir = mkOption {
+  options.services.firn.stateDir = mkOption {
     type = types.nullOr types.str;
     default = null;
-    example = "/srv/swag";
+    example = "/srv/firn";
     description = ''
-      Where nixos-swag keeps persistent state: authentik/, lldap/ and
+      Where nixos-firn keeps persistent state: authentik/, lldap/ and
       accounts/ under it, so a reinstalled host with the same config and
       this path finds everything again. Each is bind-mounted at the
       service's usual /var/lib path. When first set, data already in the

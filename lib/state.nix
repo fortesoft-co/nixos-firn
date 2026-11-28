@@ -1,5 +1,5 @@
-# Relocating a service's persistent state (services.swag.stateDir), shared
-# by the nixos-swag modules.
+# Relocating a service's persistent state (services.firn.stateDir), shared
+# by the nixos-firn modules.
 { lib, pkgs }:
 with lib;
 {
@@ -43,7 +43,7 @@ with lib;
         ];
         depends = [ (dirOf source) ];
       };
-      system.activationScripts."swag-state-${name}".text = ''
+      system.activationScripts."firn-state-${name}".text = ''
         if [ -L ${escapeShellArg target} ]; then rm ${escapeShellArg target}; fi
         mkdir -p ${escapeShellArg target}
       '';

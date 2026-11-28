@@ -1,12 +1,12 @@
 # Local web — shared nginx backbone + the subdomain port + vhost registry.
 #
-# Public vhosts (public = true) also get a local record from swag dns and an
+# Public vhosts (public = true) also get a local record from firn dns and an
 # ingress entry on the host's Cloudflare tunnel, into nginx over HTTPS;
 # realIp takes the client address from the tunnel's header, believed from
 # loopback only.
 #
 # Centralizes nginx enable + recommended settings + ACME, and provides
-# services.swag.web.vhosts — a server_name → { host, port, scheme?, extraLocations?,
+# services.firn.web.vhosts — a server_name → { host, port, scheme?, extraLocations?,
 # extraConfig?, basicAuthFile? } map (the nginx analog of cloudflared's ingress)
 # so service modules register a subdomain + backend in one entry and this module
 # emits the listen/proxyPass/auth/firewall plumbing. Opens port 80 so vhosts are
@@ -16,7 +16,7 @@
 # context-generic: an app that needs an HTTPS upstream (authentik on :9443),
 # static assets (/static/), or websockets (/ws/) supplies those via the registry
 # entry — web doesn't need to know about authentik. Composes with
-# swag dns (dnsmasq resolves *.<internalDomain> → this host) and cloudflared
+# firn dns (dnsmasq resolves *.<internalDomain> → this host) and cloudflared
 # (public domain ingress). A vhost with a basicAuthFile is password-gated by an
 # htpasswd file the host provides at runtime.
 {
@@ -28,7 +28,7 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.web;
+  cfg = config.services.firn.web;
 
   # Vhosts terminating TLS (server_name → tls bool true), and the ACME cert
   # attrkey for a vhost (dots → dashes, so cert names stay valid unit-name
@@ -37,13 +37,13 @@ let
   haveTlsVhosts = tlsVhosts != { };
   certName = name: builtins.replaceStrings [ "." ] [ "-" ] name;
 
-  # Public vhosts: answered locally by swag dns (split horizon) and added to
+  # Public vhosts: answered locally by firn dns (split horizon) and added to
   # the Cloudflare tunnel's ingress when this host runs one. The other
   # modules are optional: their options are only defined when they're
   # imported, hence the guards (on options, never config, so no recursion).
   publicVhosts = filterAttrs (_: v: v.public) cfg.vhosts;
-  dnsDeclared = options.services ? swag.dns;
-  hasDns = dnsDeclared && config.services.swag.dns.enable;
+  dnsDeclared = options.services ? firn.dns;
+  hasDns = dnsDeclared && config.services.firn.dns.enable;
   hasTunnel = options.services ? cloudflared && config.services.cloudflared.enable;
   # nixos-cloudflared names the tunnel; without it, the host's name.
   tunnelName =
@@ -166,8 +166,8 @@ in
 
     # Public vhosts: the local answer and the tunnel's way in.
     (optionalAttrs dnsDeclared (mkIf (hasDns && publicVhosts != { }) {
-      services.swag.dns.extraRecords = mapAttrs (
-        _: _: mkDefault config.services.swag.dns.address
+      services.firn.dns.extraRecords = mapAttrs (
+        _: _: mkDefault config.services.firn.dns.address
       ) publicVhosts;
     }))
     (mkIf (hasTunnel && publicVhosts != { }) {
@@ -181,7 +181,7 @@ in
 
     {
       warnings = optional (publicVhosts != { } && !hasTunnel)
-        "services.swag.web: ${concatStringsSep ", " (attrNames publicVhosts)} ${
+        "services.firn.web: ${concatStringsSep ", " (attrNames publicVhosts)} ${
           if length (attrNames publicVhosts) == 1 then "is" else "are"
         } public, but this host runs no Cloudflare tunnel (services.cloudflared), so no ingress is created: expose ${
           if length (attrNames publicVhosts) == 1 then "it" else "them"
@@ -190,13 +190,13 @@ in
       assertions = [
         {
           assertion = all (v: v.tls) (attrValues publicVhosts);
-          message = "services.swag.web: public vhosts need tls (the tunnel reaches them over HTTPS): ${
+          message = "services.firn.web: public vhosts need tls (the tunnel reaches them over HTTPS): ${
             concatStringsSep ", " (attrNames (filterAttrs (_: v: !v.tls) publicVhosts))
           }.";
         }
         {
           assertion = !haveTlsVhosts || cfg.acme.dnsCredentials != { };
-          message = "services.swag.web.vhosts.*.tls requires services.swag.web.acme.dnsCredentials (runtime files holding the DNS API credentials the cert's zone needs — for Cloudflare, CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL or a scoped CLOUDFLARE_DNS_API_TOKEN).";
+          message = "services.firn.web.vhosts.*.tls requires services.firn.web.acme.dnsCredentials (runtime files holding the DNS API credentials the cert's zone needs — for Cloudflare, CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL or a scoped CLOUDFLARE_DNS_API_TOKEN).";
         }
       ];
     }

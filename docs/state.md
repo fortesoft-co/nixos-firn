@@ -1,9 +1,9 @@
 # Keeping state
 
-Option `services.swag.stateDir`, in every module
+Option `services.firn.stateDir`, in every module
 
 ```nix
-services.swag.stateDir = "/srv/swag";   # e.g. on a backed-up drive
+services.firn.stateDir = "/srv/firn";   # e.g. on a backed-up drive
 ```
 
 Everything the stack has to remember then lives under one path:
@@ -12,7 +12,7 @@ Everything the stack has to remember then lives under one path:
 |---|---|---|
 | `lldap/` | the [directory](directory.md), every user's ID included | `/var/lib/lldap` |
 | `authentik/` | [Authentik](authentik.md)'s media and certificates | `/var/lib/authentik` |
-| `accounts/` | which blocks are [accounts](accounts.md)' own | `/var/lib/swag-accounts` |
+| `accounts/` | which blocks are [accounts](accounts.md)' own | `/var/lib/firn-accounts` |
 
 Each is bind-mounted at the service's usual path, so nothing else in the
 config changes. A reinstalled host with the same config and that path
@@ -48,8 +48,8 @@ usual paths. If, say, Authentik's files already lived on the drive under
 another name, move them into the new folder yourself before switching:
 
 ```sh
-mkdir -p /srv/swag
-mv /srv/authentik /srv/swag/authentik   # same filesystem: a rename
+mkdir -p /srv/firn
+mv /srv/authentik /srv/firn/authentik   # same filesystem: a rename
 ```
 
 ## Requirements
@@ -69,4 +69,4 @@ back under `stateDir` before the first boot.
 
 | Option | Default | |
 |---|---|---|
-| `services.swag.stateDir` | `null` | Where the stack keeps its state; `null` = the usual `/var/lib` paths. |
+| `services.firn.stateDir` | `null` | Where the stack keeps its state; `null` = the usual `/var/lib` paths. |

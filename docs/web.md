@@ -1,6 +1,6 @@
 # web
 
-`nixosModules.web` · options under `services.swag.web`
+`nixosModules.web` · options under `services.firn.web`
 
 nginx as a vhost registry. A service declares one entry (a name, a port,
 `tls = true`) and gets a virtual host: reverse proxy with the recommended
@@ -10,7 +10,7 @@ tunnel. Other modules add to the same entry (a login gate, extra
 locations) without replacing it.
 
 ```nix
-services.swag.web = {
+services.firn.web = {
   enable = true;
   acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = "/run/secrets/cloudflare-dns-token";
   vhosts."wiki.lan.example.com" = {
@@ -52,7 +52,7 @@ A TLS vhost without credentials is refused at evaluation.
 name, inside and out:
 
 ```nix
-services.swag.web.vhosts."wiki.example.com" = {
+services.firn.web.vhosts."wiki.example.com" = {
   port = 8080;
   public = true;           # implies tls
 };
@@ -99,7 +99,7 @@ The root location (`/`) belongs to this module. Everything else goes
 through typed options or one of the escape hatches:
 
 ```nix
-services.swag.web.vhosts."chat.lan.example.com" = {
+services.firn.web.vhosts."chat.lan.example.com" = {
   port = 3000;
   tls = true;
   proxyWebsockets = true;                  # Upgrade headers on /

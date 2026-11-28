@@ -1,5 +1,5 @@
 """nginx auth_request target: may this request to /api/v3/core/users/<pk>/ go
-through? One instance per connection (swag-authentik-delete-check@), the
+through? One instance per connection (firn-authentik-delete-check@), the
 connection as stdin/stdout, running as the Authentik server does.
 
   argv[1]  manage.py   argv[2]  delete-check-query.py   argv[3]  source slug

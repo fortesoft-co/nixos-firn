@@ -1,16 +1,16 @@
 # App accounts that follow the directory.
 #
-# For each services.swag.accounts.<name>, swag-accounts-<name>.service runs
+# For each services.firn.accounts.<name>, firn-accounts-<name>.service runs
 # reconcile.py (the policy) against the app's adapter (the primitives):
 # blocks accounts of people outside accessGroup and lifts its own blocks
 # when they're back, links accounts known by an old ID to the new one, and
 # publishes the names the app holds so sign-up refuses them. It runs every
 # `interval` and whenever the members file or the subject map changes.
 #
-# swag knows no app: an adapter is a command speaking a small JSON protocol
+# firn knows no app: an adapter is a command speaking a small JSON protocol
 # (see reconcile.py), or the built-in SQL adapter with the app's queries in
 # config. The run and the adapter share one unit, so the app's credentials
-# stay there (serviceConfig.LoadCredential) and swag holds none.
+# stay there (serviceConfig.LoadCredential) and firn holds none.
 #
 # Held names: the directory's held-names directory is root's, so the run
 # writes the list into its own state directory and a root ExecStopPost
@@ -26,17 +26,17 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.accounts;
-  hasDirectory = options.services ? swag.directory && config.services.swag.directory.enable;
+  cfg = config.services.firn.accounts;
+  hasDirectory = options.services ? firn.directory && config.services.firn.directory.enable;
   python = "${pkgs.python3}/bin/python3 -I";
   state = import ../../lib/state.nix { inherit lib pkgs; };
-  swagState = config.services.swag.stateDir;
+  firnState = config.services.firn.stateDir;
 
-  stateDir = name: "/var/lib/swag-accounts/${name}";
+  stateDir = name: "/var/lib/firn-accounts/${name}";
 
   sqlConfig =
     name: s:
-    pkgs.writeText "swag-accounts-${name}-sql.json" (
+    pkgs.writeText "firn-accounts-${name}-sql.json" (
       builtins.toJSON {
         inherit (s) identity queries;
         database =
@@ -73,7 +73,7 @@ let
 
   runConfig =
     name: app:
-    pkgs.writeText "swag-accounts-${name}.json" (
+    pkgs.writeText "firn-accounts-${name}.json" (
       builtins.toJSON {
         inherit name;
         inherit (app)
@@ -90,7 +90,7 @@ let
 
   publishNames =
     name: app:
-    pkgs.writeShellScript "swag-accounts-${name}-publish" ''
+    pkgs.writeShellScript "firn-accounts-${name}-publish" ''
       src=${stateDir name}/names
       dest=${escapeShellArg app.heldNamesFile}
       tmp="$(dirname "$dest")/.$(basename "$dest").tmp"
@@ -111,7 +111,7 @@ let
   appUnits =
     name: app:
     {
-      services."swag-accounts-${name}" = {
+      services."firn-accounts-${name}" = {
         description = "Keep ${name}'s accounts in line with the directory";
         wantedBy = [ "multi-user.target" ];
         inherit (app) after;
@@ -120,18 +120,18 @@ let
         # and idempotent.
         unitConfig = {
           StartLimitIntervalSec = 0;
-          RequiresMountsFor = [ "/var/lib/swag-accounts" ];
+          RequiresMountsFor = [ "/var/lib/firn-accounts" ];
         };
         serviceConfig = mkMerge [
           {
             Type = "oneshot";
             ExecStart = "${python} ${./reconcile.py} ${runConfig name app}";
-            StateDirectory = "swag-accounts/${name}";
+            StateDirectory = "firn-accounts/${name}";
             StateDirectoryMode = "0700";
             # A static user, not DynamicUser: the state can then sit on
-            # services.swag.stateDir's bind mount.
-            User = mkDefault "swag-accounts";
-            Group = mkDefault "swag-accounts";
+            # services.firn.stateDir's bind mount.
+            User = mkDefault "firn-accounts";
+            Group = mkDefault "firn-accounts";
             PrivateTmp = mkDefault true;
             ProtectSystem = mkDefault "strict";
             ProtectHome = mkDefault true;
@@ -148,7 +148,7 @@ let
           app.serviceConfig
         ];
       };
-      timers."swag-accounts-${name}" = {
+      timers."firn-accounts-${name}" = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = app.interval;
@@ -157,7 +157,7 @@ let
       };
     }
     // optionalAttrs (watched app != [ ]) {
-      paths."swag-accounts-${name}" = {
+      paths."firn-accounts-${name}" = {
         wantedBy = [ "paths.target" ];
         pathConfig.PathChanged = watched app;
       };
@@ -170,45 +170,45 @@ in
   ];
 
   config = mkIf (cfg != { }) (mkMerge [
-    (mkIf (swagState != null) (
+    (mkIf (firnState != null) (
       state.relocate {
-        name = "swag-accounts";
-        source = "${swagState}/accounts";
-        target = "/var/lib/swag-accounts";
+        name = "firn-accounts";
+        source = "${firnState}/accounts";
+        target = "/var/lib/firn-accounts";
         # Each app's unit owns its own directory (StateDirectory=).
         oldPaths = [
-          "/var/lib/swag-accounts"
-          "/var/lib/private/swag-accounts"
+          "/var/lib/firn-accounts"
+          "/var/lib/private/firn-accounts"
         ];
       }
     ))
     {
-      users.users.swag-accounts = {
+      users.users.firn-accounts = {
         isSystemUser = true;
-        group = "swag-accounts";
+        group = "firn-accounts";
       };
-      users.groups.swag-accounts = { };
+      users.groups.firn-accounts = { };
 
       assertions = concatLists (
         mapAttrsToList (name: app: [
           {
             assertion = builtins.match "[A-Za-z0-9_-]+" name != null;
-            message = "services.swag.accounts.${name}: names may use letters, digits, '_' and '-' (each becomes a unit and a file name).";
+            message = "services.firn.accounts.${name}: names may use letters, digits, '_' and '-' (each becomes a unit and a file name).";
           }
           {
             assertion = (app.adapter.command != null) != (app.adapter.sql != null);
-            message = "services.swag.accounts.${name}: set exactly one of adapter.command and adapter.sql.";
+            message = "services.firn.accounts.${name}: set exactly one of adapter.command and adapter.sql.";
           }
           {
             assertion = app.accessGroup == null || app.membersFile != null;
-            message = "services.swag.accounts.${name}: accessGroup needs membersFile, which defaults to the directory's file only when services.swag.directory is enabled on this host.";
+            message = "services.firn.accounts.${name}: accessGroup needs membersFile, which defaults to the directory's file only when services.firn.directory is enabled on this host.";
           }
           {
             assertion =
               app.accessGroup == null
               || !hasDirectory
-              || config.services.swag.directory.groups ? ${app.accessGroup};
-            message = "services.swag.accounts.${name}: accessGroup ${toString app.accessGroup} is not declared in services.swag.directory.groups.";
+              || config.services.firn.directory.groups ? ${app.accessGroup};
+            message = "services.firn.accounts.${name}: accessGroup ${toString app.accessGroup} is not declared in services.firn.directory.groups.";
           }
           {
             assertion =
@@ -219,7 +219,7 @@ in
                 else
                   app.adapter.sql.database.user != null && app.adapter.sql.database.name != null
               );
-            message = "services.swag.accounts.${name}: adapter.sql.database needs path (sqlite3), or user and name (postgres).";
+            message = "services.firn.accounts.${name}: adapter.sql.database needs path (sqlite3), or user and name (postgres).";
           }
         ]) cfg
       );
@@ -228,7 +228,7 @@ in
         mapAttrsToList (
           name: app:
           optional (app.accessGroup != null && app.dryRun)
-            "services.swag.accounts.${name} is in dryRun: it logs what it would block and changes nothing. Check `journalctl -u swag-accounts-${name}`, then set dryRun = false."
+            "services.firn.accounts.${name} is in dryRun: it logs what it would block and changes nothing. Check `journalctl -u firn-accounts-${name}`, then set dryRun = false."
         ) cfg
       );
 

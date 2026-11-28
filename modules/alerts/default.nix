@@ -1,9 +1,9 @@
 # Alerts when a unit fails.
 #
-# A drop-in on each watched unit (scope = "swag": the stack's units plus
+# A drop-in on each watched unit (scope = "firn": the stack's units plus
 # `units`; "all": a service.d drop-in for every service) adds
-#   OnFailure=swag-alert-failed@%N.service
-#   OnSuccess=swag-alert-ok@%N.service
+#   OnFailure=firn-alert-failed@%N.service
+#   OnSuccess=firn-alert-ok@%N.service
 # and those run alert.py, which sends one message per failing streak
 # through Apprise and/or a command. The alert units carry a drop-in of the
 # same file name that clears both settings: systemd lets a unit's own
@@ -20,12 +20,12 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.alerts;
-  stateDir = "/run/swag-alerts";
+  cfg = config.services.firn.alerts;
+  stateDir = "/run/firn-alerts";
 
-  # Units the swag modules (and the services they configure) create.
+  # Units the firn modules (and the services they configure) create.
   ownPrefixes = [
-    "swag-"
+    "firn-"
     "authentik"
     "lldap"
     "acme-"
@@ -35,26 +35,26 @@ let
   ];
   isOurs =
     name:
-    any (p: hasPrefix p name) ownPrefixes && !hasSuffix "@" name && !hasPrefix "swag-alert-" name;
+    any (p: hasPrefix p name) ownPrefixes && !hasSuffix "@" name && !hasPrefix "firn-alert-" name;
   watched =
     map (n: "${n}.service") (filter isOurs (attrNames config.systemd.services)) ++ cfg.units;
 
-  hooks = pkgs.writeText "swag-alerts.conf" ''
+  hooks = pkgs.writeText "firn-alerts.conf" ''
     [Unit]
-    OnFailure=swag-alert-failed@%N.service
-    OnSuccess=swag-alert-ok@%N.service
+    OnFailure=firn-alert-failed@%N.service
+    OnSuccess=firn-alert-ok@%N.service
   '';
-  noHooks = pkgs.writeText "swag-alerts.conf" ''
+  noHooks = pkgs.writeText "firn-alerts.conf" ''
     [Unit]
     OnFailure=
     OnSuccess=
   '';
-  dropIns = pkgs.runCommand "swag-alerts-dropins" { } (
+  dropIns = pkgs.runCommand "firn-alerts-dropins" { } (
     ''
       d=$out/lib/systemd/system
-      put() { mkdir -p "$d/$1.d"; ln -s "$2" "$d/$1.d/swag-alerts.conf"; }
-      put swag-alert-failed@.service ${noHooks}
-      put swag-alert-ok@.service ${noHooks}
+      put() { mkdir -p "$d/$1.d"; ln -s "$2" "$d/$1.d/firn-alerts.conf"; }
+      put firn-alert-failed@.service ${noHooks}
+      put firn-alert-ok@.service ${noHooks}
     ''
     + (
       if cfg.scope == "all" then
@@ -64,7 +64,7 @@ let
     )
   );
 
-  runConfig = pkgs.writeText "swag-alerts.json" (
+  runConfig = pkgs.writeText "firn-alerts.json" (
     builtins.toJSON {
       inherit stateDir;
       inherit (cfg) journalLines command;
@@ -76,7 +76,7 @@ let
   run = mode: "${pkgs.python3}/bin/python3 -I ${./alert.py} ${mode} ${runConfig}";
   # OnSuccess= fires for every watched unit that finishes cleanly (every
   # service, with scope = "all"); nothing to say unless it was failing.
-  okFastPath = pkgs.writeShellScript "swag-alert-ok" ''
+  okFastPath = pkgs.writeShellScript "firn-alert-ok" ''
     [ -e ${stateDir}/"''${MONITOR_UNIT//\//_}" ] || exit 0
     exec ${run "ok"}
   '';
@@ -104,8 +104,8 @@ let
         # alert.py retries delivery for a few minutes (the network may not
         # be up yet for a failure early in boot).
         TimeoutStartSec = "15min";
-        User = "swag-alerts";
-        Group = "swag-alerts";
+        User = "firn-alerts";
+        Group = "firn-alerts";
         # Reading the failed run's journal lines.
         SupplementaryGroups = [ "systemd-journal" ];
         LoadCredential = optional (cfg.urlsFile != null) "urls:${cfg.urlsFile}";
@@ -131,19 +131,19 @@ in
     assertions = [
       {
         assertion = cfg.urlsFile != null || cfg.command != null;
-        message = "services.swag.alerts needs somewhere to send alerts: urlsFile (Apprise URLs) or command.";
+        message = "services.firn.alerts needs somewhere to send alerts: urlsFile (Apprise URLs) or command.";
       }
     ];
 
-    users.users.swag-alerts = {
+    users.users.firn-alerts = {
       isSystemUser = true;
-      group = "swag-alerts";
+      group = "firn-alerts";
     };
-    users.groups.swag-alerts = { };
+    users.groups.firn-alerts = { };
 
-    systemd.tmpfiles.rules = [ "d ${stateDir} 0700 swag-alerts swag-alerts -" ];
+    systemd.tmpfiles.rules = [ "d ${stateDir} 0700 firn-alerts firn-alerts -" ];
     systemd.packages = [ dropIns ];
-    systemd.services."swag-alert-failed@" = alertUnit "failed";
-    systemd.services."swag-alert-ok@" = alertUnit "ok";
+    systemd.services."firn-alert-failed@" = alertUnit "failed";
+    systemd.services."firn-alert-ok@" = alertUnit "ok";
   };
 }

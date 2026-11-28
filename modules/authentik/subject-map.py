@@ -2,7 +2,7 @@
 # directory: the hashed ID apps may know them by (user.uid, what OIDC clients
 # sent before), and the directory ID clients send from now on. Runs inside
 # `manage.py shell` (authentik-subject-map.service), whose wrapper collects
-# those lines into services.swag.authentik.directorySource.subjectMap.
+# those lines into services.firn.authentik.directorySource.subjectMap.
 #
 # The new ID is read from the directory, not from the user's synced "upn"
 # attribute, so a user appears here before the sync switches what clients

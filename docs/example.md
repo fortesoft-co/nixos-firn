@@ -54,14 +54,14 @@ the wiki module's own secret handling.
 {
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    nixos-swag.url = "github:fortesoft-co/nixos-swag";
+    nixos-firn.url = "github:fortesoft-co/nixos-firn";
   };
 
-  outputs = { nixpkgs, nixos-swag, ... }: {
+  outputs = { nixpkgs, nixos-firn, ... }: {
     nixosConfigurations.gateway = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        nixos-swag.nixosModules.default
+        nixos-firn.nixosModules.default
         ./hardware-configuration.nix
         ./gateway.nix
         ./apps.nix
@@ -86,7 +86,7 @@ in
     device = "/dev/disk/by-label/srv";
     fsType = "ext4";
   };
-  services.swag.stateDir = "/srv/swag";
+  services.firn.stateDir = "/srv/firn";
 
   security.acme = {
     acceptTerms = true;
@@ -94,20 +94,20 @@ in
   };
 
   # lan.example.com → this host, everything else upstream.
-  services.swag.dns = {
+  services.firn.dns = {
     enable = true;
     domain = "example.com";
     address = "192.168.1.10";
     upstreamServers = [ "192.168.1.1" "9.9.9.9" ];
   };
 
-  services.swag.web = {
+  services.firn.web = {
     enable = true;
     acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = secret "cloudflare-token";
   };
 
   # The people. Groups: who may use what.
-  services.swag.directory = {
+  services.firn.directory = {
     enable = true;
     baseDn = "dc=example,dc=com";
     adminPasswordFile = secret "lldap-admin";
@@ -132,7 +132,7 @@ in
     };
   };
 
-  services.swag.authentik = {
+  services.firn.authentik = {
     enable = true;
     secrets.AUTHENTIK_SECRET_KEY = secret "authentik-secret-key";
     bootstrap = {
@@ -176,21 +176,21 @@ directory's admin UI with her own account.
 
 The wiki and the dashboard stand in for whatever you run. Each app's own
 settings (where it listens, its database, its OIDC settings) come from its
-own module; what's shown is the part swag needs.
+own module; what's shown is the part firn needs.
 
 ```nix
 { config, ... }:
 let
-  auth = config.services.swag.authentik;
+  auth = config.services.firn.authentik;
 in
 {
   # ── The wiki: OIDC sign-in, accounts kept in line ──────────────────────
-  services.swag.web.vhosts."wiki.lan.example.com" = {
+  services.firn.web.vhosts."wiki.lan.example.com" = {
     port = 8080;
     tls = true;
   };
 
-  services.swag.authentik.oidcClients.wiki = {
+  services.firn.authentik.oidcClients.wiki = {
     name = "Wiki";
     clientSecretFile = "/run/secrets/wiki-oidc";
     redirectUris = [ "https://wiki.lan.example.com/oauth/callback" ];
@@ -205,7 +205,7 @@ in
 
   # Authentik's group gate only guards sign-in; this closes the wiki's
   # own ways in (API tokens, sessions) for people who left wiki-users.
-  services.swag.accounts.wiki = {
+  services.firn.accounts.wiki = {
     accessGroup = "wiki-users";
     adapter.sql = {
       identity = "subject";
@@ -230,11 +230,11 @@ in
   };
 
   # ── The dashboard: no login of its own, so forward auth ─────────────────
-  services.swag.web.vhosts."dashboard.lan.example.com" = {
+  services.firn.web.vhosts."dashboard.lan.example.com" = {
     port = 3000;
     tls = true;
   };
-  services.swag.authentik.apps.dashboard.host = "https://dashboard.lan.example.com";
+  services.firn.authentik.apps.dashboard.host = "https://dashboard.lan.example.com";
 }
 ```
 
@@ -266,9 +266,9 @@ Check, in order:
    launcher with Wiki and Dashboard.
 5. **The wiki**: signing in through Authentik works; bob, outside
    `wiki-users`, is refused by Authentik.
-6. **Accounts**: `journalctl -u swag-accounts-wiki` shows what it would
+6. **Accounts**: `journalctl -u firn-accounts-wiki` shows what it would
    block (dry run). If that's what you expect, set
-   `services.swag.accounts.wiki.dryRun = false` and deploy again.
+   `services.firn.accounts.wiki.dryRun = false` and deploy again.
 
 Have alice and bob change their passwords in Authentik (*Settings →
 Change password*); it's written back to the directory, and config never
@@ -277,12 +277,12 @@ resets it.
 ## Day to day
 
 **Someone new.** In Authentik's admin UI, *Directory → Invitations →
-Create*, flow `swag-enrollment`, fixed data `{"groups": ["family"]}`.
+Create*, flow `firn-enrollment`, fixed data `{"groups": ["family"]}`.
 Send the link. They choose a username and password, land in `members` and
 `family`, and set up MFA at their first login.
 
 **Wiki access.** Add or remove them from `wiki-users` in the directory's
-admin UI. Within 10 minutes `swag-accounts-wiki` blocks the account of
+admin UI. Within 10 minutes `firn-accounts-wiki` blocks the account of
 someone who left, or lifts its own block for someone who's back, and
 Authentik's gate follows at its next directory sync. Declared in config
 instead, a change reaches Authentik on the deploy itself.
@@ -295,10 +295,10 @@ delete that account in the wiki.
 **Lock someone out for now.** Deactivate them in Authentik. Reactivate to
 undo.
 
-**Lost authenticator.** `swag-authentik-reset-user bob` on the host: bob
+**Lost authenticator.** `firn-authentik-reset-user bob` on the host: bob
 keeps his password and his ID in every app, and sets up MFA again.
 
-**Backups.** Back up `/srv/swag` and Postgres (Authentik's database), with
+**Backups.** Back up `/srv/firn` and Postgres (Authentik's database), with
 `lldap`, `authentik` and `authentik-worker` stopped while you copy.
 
 **Reinstalling the host.** Install NixOS with the same config, with `/srv`

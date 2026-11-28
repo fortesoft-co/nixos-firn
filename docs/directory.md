@@ -1,6 +1,6 @@
 # directory
 
-`nixosModules.directory` · options under `services.swag.directory`
+`nixosModules.directory` · options under `services.firn.directory`
 
 The user directory: [lldap](https://github.com/lldap/lldap) with users and
 groups declared in config. It belongs to no app and no identity provider.
@@ -9,7 +9,7 @@ groups declared in config. It belongs to no app and no identity provider.
 people stay.
 
 ```nix
-services.swag.directory = {
+services.firn.directory = {
   enable = true;
   baseDn = "dc=example,dc=com";
   adminPasswordFile = "/run/secrets/lldap-admin";
@@ -24,7 +24,7 @@ services.swag.directory = {
 };
 ```
 
-`swag-directory-provision.service` creates what's declared through lldap's
+`firn-directory-provision.service` creates what's declared through lldap's
 API, after every start of lldap and on every switch.
 
 ## What config owns, and what it doesn't
@@ -56,7 +56,7 @@ and the admin password is entered there, so turn on `dashboard.tls`.
 
 ## Group files
 
-`groupMembers` (`/run/swag-directory/groups`) has one file per declared
+`groupMembers` (`/run/firn-directory/groups`) has one file per declared
 group, one line per member:
 
 ```
@@ -65,7 +65,7 @@ group, one line per member:
 ```
 
 The first field is the account's directory ID (`entryUUID`), which is also
-the ID Authentik sends apps. `swag-directory-groups.service` writes them
+the ID Authentik sends apps. `firn-directory-groups.service` writes them
 after provisioning and every 10 minutes, replacing a file only when it
 changed, so a path unit watching it fires only on real changes. They hold
 usernames and IDs, nothing secret (mode 0644). [accounts](accounts.md)
@@ -87,7 +87,7 @@ build a different front end.
 
 ### Held names
 
-`enrollment.heldNamesDir` (`/run/swag-directory/held-names`) is where apps
+`enrollment.heldNamesDir` (`/run/firn-directory/held-names`) is where apps
 list the usernames they still have accounts under, one file per app, one
 name per line. Sign-up refuses those names, so a newcomer can't take over
 an old account an app still keeps under that name. [accounts](accounts.md)
@@ -100,7 +100,7 @@ The directory holds every user's ID. Lose it and everyone gets a new ID on
 the next sync, and apps that know people by ID see strangers. Back up
 `stateDir` (lldap's database is SQLite: stop `lldap.service` while you copy
 it), or put it somewhere that outlives the host with
-[`services.swag.stateDir`](state.md).
+[`services.firn.stateDir`](state.md).
 
 ## Options
 
@@ -111,7 +111,7 @@ it), or put it somewhere that outlives the host with
 | `adminUsername` | `"admin"` | lldap's built-in admin. |
 | `adminPasswordFile` | required | Runtime file with the admin password. Config owns it. |
 | `jwtSecretFile` | `null` | Runtime file with lldap's JWT secret; `null` = lldap generates one and keeps it. |
-| `stateDir` | `/var/lib/lldap` | Where the database lives; follows [`services.swag.stateDir`](state.md). |
+| `stateDir` | `/var/lib/lldap` | Where the database lives; follows [`services.firn.stateDir`](state.md). |
 | `dashboard.domain` | `ldap.<internalDomain>` | Admin UI vhost; `null` without dns = no vhost. |
 | `dashboard.tls` | `false` | Serve the admin UI over TLS. Recommended. |
 | `ldap.address` | `"127.0.0.1"` | LDAP listener. `0.0.0.0` to serve the LAN. |
@@ -127,8 +127,8 @@ it), or put it somewhere that outlives the host with
 | `users.<name>.passwordFile` | `null` | Config-owned password, for service accounts. Not with `initialPasswordFile`. |
 | `groupMembers` | read-only | Directory of group files (see above). |
 | `enrollment.enable` | `false` | Open the enrollment socket. |
-| `enrollment.socket` | read-only | `/run/swag-directory-enroll.sock`. |
-| `enrollment.clientGroup` | `"swag-directory-enroll-clients"` | Unix group allowed to connect. |
+| `enrollment.socket` | read-only | `/run/firn-directory-enroll.sock`. |
+| `enrollment.clientGroup` | `"firn-directory-enroll-clients"` | Unix group allowed to connect. |
 | `enrollment.grantableGroups` | `[ ]` | Groups an enrollment may give; must be declared. |
 | `enrollment.minPasswordLength` | `12` | Shortest password accepted. |
 | `enrollment.heldNamesDir` | read-only | Directory of held-name files, one per app. |

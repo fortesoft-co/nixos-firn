@@ -7,7 +7,7 @@ let
   inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
 in
 {
-  options.services.swag.web = {
+  options.services.firn.web = {
     enable = mkEnableOption "the shared nginx web backbone (subdomain port 80)";
 
     openFirewall = mkOption {
@@ -206,14 +206,14 @@ in
               default = false;
               description = ''
                 Reachable from the internet under the same name (split
-                horizon). Implies `tls`. With swag dns on this host, the name
+                horizon). Implies `tls`. With firn dns on this host, the name
                 is answered locally with this host, so LAN clients come
                 straight here; with a Cloudflare tunnel on this host
                 (services.cloudflared), the tunnel gets an ingress entry for
                 it, pointed at nginx over HTTPS, and nixos-cloudflared adds
                 the public DNS record. Without a tunnel, exposing it is up to
                 you (a warning says so). Put a login in front of anything
-                that doesn't have one (services.swag.authentik.apps).
+                that doesn't have one (services.firn.authentik.apps).
               '';
             };
 
@@ -223,7 +223,7 @@ in
               defaultText = literalExpression "config.public";
               description = ''
                 Terminate TLS with an ACME-issued certificate for this vhost's
-                server_name. Requires services.swag.web.acme.dnsCredentials
+                server_name. Requires services.firn.web.acme.dnsCredentials
                 (the DNS API credentials for the zone) and
                 security.acme.acceptTerms. nginx
                 serves :443 ssl and the :80 vhost 301s to https; the backend
@@ -242,7 +242,7 @@ in
         cloudflared's ingress map. Service modules register their web UI here
         (one entry: backend host + port) and this module emits the nginx
         virtualHost (listen on 80, proxyPass, recommended proxy settings) and
-        opens the firewall. Requires the host to run swag dns for the
+        opens the firewall. Requires the host to run firn dns for the
         server_name to resolve on the LAN. Set basicAuthFile for a vhost that
         must be password-gated (e.g. a public-domain vhost fronting cloudflared).
         Use scheme/extraLocations/extraConfig for backends that need more than a

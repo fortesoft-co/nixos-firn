@@ -20,15 +20,15 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.dns;
+  cfg = config.services.firn.dns;
 in
 {
   imports = [ ./options.nix ];
 
   config = mkMerge [
     # Computed read-only value, set unconditionally so other modules and the
-    # host can reference config.services.swag.dns.internalDomain even when disabled.
-    { services.swag.dns.internalDomain = "${cfg.label}.${cfg.domain}"; }
+    # host can reference config.services.firn.dns.internalDomain even when disabled.
+    { services.firn.dns.internalDomain = "${cfg.label}.${cfg.domain}"; }
 
     (mkIf cfg.enable {
       services.dnsmasq = {

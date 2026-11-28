@@ -1,6 +1,6 @@
 """Provision declared users and groups into lldap.
 
-Run by swag-directory-provision.service with:
+Run by firn-directory-provision.service with:
   argv[1]          JSON config (non-secret): see default.nix
   $CREDENTIALS_DIRECTORY/admin-password    lldap admin password
   $CREDENTIALS_DIRECTORY/user-<name>       initial password of <name>

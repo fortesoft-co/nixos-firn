@@ -1,18 +1,18 @@
 # accounts
 
-`nixosModules.accounts` · options under `services.swag.accounts.<name>`
+`nixosModules.accounts` · options under `services.firn.accounts.<name>`
 
 [Authentik](authentik.md) decides who can sign in, but most apps keep
 accounts of their own, and those have other ways in: API tokens, SSH keys,
 app passwords, open sessions. This module keeps an app's accounts in line
 with the [directory](directory.md), one unit per app
-(`swag-accounts-<name>`), every 10 minutes and whenever group membership or
+(`firn-accounts-<name>`), every 10 minutes and whenever group membership or
 the subject map changes.
 
-swag knows no app. Each app is reached through an **adapter**: the built-in
+firn knows no app. Each app is reached through an **adapter**: the built-in
 SQL adapter with the app's queries in config, or a command of your own. The
 adapter runs in the same unit as the policy, so the app's credentials stay
-there and swag holds none.
+there and firn holds none.
 
 ## What a run does
 
@@ -34,7 +34,7 @@ In this order:
 
 - **New apps start in `dryRun`**: the journal says what would be blocked,
   unblocked or linked, and nothing changes in the app. A warning at deploy
-  reminds you. Read `journalctl -u swag-accounts-<name>` once, then set
+  reminds you. Read `journalctl -u firn-accounts-<name>` once, then set
   `dryRun = false`. Held names are published either way.
 - **Accounts the identity provider doesn't sign in** (local, service, bot:
   any account with no subjects) are never touched.
@@ -49,15 +49,15 @@ In this order:
   so you notice. Names are published even when the run failed.
 
 Which blocks are its own is kept in
-`/var/lib/swag-accounts/<name>/state.json`; that path follows
-[`services.swag.stateDir`](state.md).
+`/var/lib/firn-accounts/<name>/state.json`; that path follows
+[`services.firn.stateDir`](state.md).
 
 ## SQL apps
 
 For an app with its accounts in SQLite or Postgres, give the queries:
 
 ```nix
-services.swag.accounts.wiki = {
+services.firn.accounts.wiki = {
   accessGroup = "members";
   adapter.sql = {
     identity = "subject";   # subjects are directory IDs ("name": usernames)
@@ -92,7 +92,7 @@ services.swag.accounts.wiki = {
 
 `serviceConfig` is merged into the unit: the user that can reach the
 database, `ReadWritePaths` for SQLite, `LoadCredential` for anything
-secret. By default the unit runs as the `swag-accounts` system user in a
+secret. By default the unit runs as the `firn-accounts` system user in a
 hardened sandbox.
 
 ## Any other app: an adapter
@@ -135,7 +135,7 @@ esac
 ```
 
 ```nix
-services.swag.accounts.gallery = {
+services.firn.accounts.gallery = {
   accessGroup = "family";
   adapter.command = "${galleryAdapter}";   # pkgs.writeShellScript, with curl and jq on its path
   serviceConfig.LoadCredential = [ "api-key:/run/secrets/gallery-api-key" ];
@@ -143,7 +143,7 @@ services.swag.accounts.gallery = {
 };
 ```
 
-Adapters for specific apps don't live in swag; keep them next to the app's
+Adapters for specific apps don't live in firn; keep them next to the app's
 module.
 
 ## Without a group
@@ -154,7 +154,7 @@ newcomer shouldn't take.
 
 ## Options
 
-All under `services.swag.accounts.<name>`; `<name>` is the unit and file
+All under `services.firn.accounts.<name>`; `<name>` is the unit and file
 name (letters, digits, `_`, `-`).
 
 | Option | Default | |

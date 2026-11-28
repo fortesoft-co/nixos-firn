@@ -8,7 +8,7 @@ let
   inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
 in
 {
-  options.services.swag.authentik = {
+  options.services.firn.authentik = {
     enable = mkEnableOption "Authentik identity provider";
 
     # ── Freeform config (full authentik config.yml surface) ──────────────
@@ -21,7 +21,7 @@ in
         the full escape hatch — any key from authentik's config reference can
         be set here and never lags upstream. Typed shorthands are merged
         underneath, so keys here win on leaf conflicts. Never put secrets here
-        (the Nix store is world-readable) — use services.swag.authentik.secrets.
+        (the Nix store is world-readable) — use services.firn.authentik.secrets.
       '';
     };
 
@@ -45,7 +45,7 @@ in
             default = null;
             description = ''
               SMTP username. The password is NOT set here — declare it via
-              services.swag.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD.
+              services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD.
             '';
           };
           use_tls = mkOption {
@@ -68,7 +68,7 @@ in
       default = { };
       description = ''
         Email shorthand → settings.email. The SMTP password is a secret —
-        declare it via services.swag.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD (the env
+        declare it via services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD (the env
         var authentik reads for the password).
       '';
     };
@@ -83,7 +83,7 @@ in
               Let this module provision a local postgresql database + user via
               services.authentik.createDatabase. Set false to use an external
               database (configure settings.postgresql yourself via
-              services.swag.authentik.settings). The local postgres data lives at
+              services.firn.authentik.settings). The local postgres data lives at
               services.postgresql.dataDir (default /var/lib/postgresql) —
               relocate it separately if you need it on an external drive; this
               option does not manage the postgres data directory.
@@ -136,7 +136,7 @@ in
       description = ''
         Path to a pre-existing environment file (systemd EnvironmentFile format)
         — the escape hatch for another secrets backend. Used only when
-        services.swag.authentik.secrets is empty (otherwise the module's assembled env file
+        services.firn.authentik.secrets is empty (otherwise the module's assembled env file
         is used). Provide AUTHENTIK_SECRET_KEY (and any other required vars) in it.
       '';
     };
@@ -148,7 +148,7 @@ in
           proxy = {
             enable = mkEnableOption "the authentik proxy outpost";
             # The proxy outpost serves nginx auth_request forward auth for apps
-            # registered in services.swag.authentik.apps (the forward-auth wiring lands in
+            # registered in services.firn.authentik.apps (the forward-auth wiring lands in
             # a follow-up; enabling the outpost now makes it available).
             listenHTTP = mkOption {
               type = types.str;
@@ -217,14 +217,14 @@ in
     stateDir = mkOption {
       type = types.str;
       default =
-        if config.services.swag.stateDir != null then
-          "${config.services.swag.stateDir}/authentik"
+        if config.services.firn.stateDir != null then
+          "${config.services.firn.stateDir}/authentik"
         else
           "/var/lib/authentik";
-      defaultText = literalExpression ''"''${services.swag.stateDir}/authentik", or "/var/lib/authentik" when that is null'';
+      defaultText = literalExpression ''"''${services.firn.stateDir}/authentik", or "/var/lib/authentik" when that is null'';
       description = ''
         Where Authentik's files live (media, certificates; its database is
-        separate, see services.swag.authentik.database). Anything but
+        separate, see services.firn.authentik.database). Anything but
         /var/lib/authentik is bind-mounted there, with a static authentik
         user instead of upstream's DynamicUser; data already in
         /var/lib/authentik (or /var/lib/private/authentik) is copied over
@@ -241,17 +241,17 @@ in
             default = null;
             description = ''
               server_name for the authentik admin UI nginx vhost. When null
-              and swag dns (services.swag.dns) is enabled, this defaults to
+              and firn dns (services.firn.dns) is enabled, this defaults to
               "auth" under the internal zone (auth.<internalDomain>) — so a
-              homelab running swag dns only needs services.swag.authentik.enable, no
+              homelab running firn dns only needs services.firn.authentik.enable, no
               explicit domain. Set explicitly to override the auto-derived
-              subdomain. Requires swag web on the host (the admin UI
+              subdomain. Requires firn web on the host (the admin UI
               is fronted by nginx on the shared port 80, not by upstream's
               services.authentik.nginx, which this module leaves off). nginx
               proxies to authentik's HTTP listener (loopback:9000) so the
               external scheme is driven by X-Forwarded-Proto (http on port 80,
               https if the vhost is later TLS-fronted) — see the adminVhost
-              comment in swag authentik.nix for why :9000 not :9443.
+              comment in firn authentik.nix for why :9000 not :9443.
             '';
           };
 
@@ -260,9 +260,9 @@ in
             default = false;
             description = ''
               Serve the local admin UI vhost (dashboard.domain) over TLS
-              with an ACME certificate (services.swag.web.vhosts.<domain>.tls).
+              with an ACME certificate (services.firn.web.vhosts.<domain>.tls).
               Recommended: it carries logins and OIDC traffic. The derived
-              services.swag.authentik.url follows the vhost's scheme.
+              services.firn.authentik.url follows the vhost's scheme.
             '';
           };
 
@@ -274,20 +274,20 @@ in
               Public name for Authentik's login, the same inside and out
               (split horizon), e.g. auth.example.com:
 
-              - a TLS vhost for it on swag web (ACME, DNS-01);
-              - with swag dns on this host, a local record pointing it here,
+              - a TLS vhost for it on firn web (ACME, DNS-01);
+              - with firn dns on this host, a local record pointing it here,
                 so LAN clients never leave the LAN;
               - a cloudflared ingress reaching that vhost over HTTPS;
               - the local dashboard.domain redirects to it, so passkeys,
                 which are bound to one hostname, work everywhere;
-              - services.swag.authentik.url defaults to https://<it>.
+              - services.firn.authentik.url defaults to https://<it>.
 
               Requests that arrive through the tunnel (they carry
               Cloudflare's CF-Connecting-IP header, which clients cannot
               set) can't load the admin interface (/if/admin/); login, user
               settings and app sign-ins work from anywhere. nginx takes the
               client address from that header for Authentik's logs and
-              reputation checks. Pair it with services.swag.authentik.mfa.
+              reputation checks. Pair it with services.firn.authentik.mfa.
             '';
           };
         };
@@ -295,7 +295,7 @@ in
       default = { };
       description = ''
         Authentik's own admin web UI. Local access is automatic when
-        swag web + swag dns are on the host (an "auth" subdomain is
+        firn web + firn dns are on the host (an "auth" subdomain is
         registered on port 80). nginx proxies to authentik's HTTP listener
         (loopback:9000); the external scheme follows X-Forwarded-Proto. Public
         access is via dashboard.publicDomain (cloudflared) — authentik's own
@@ -335,7 +335,7 @@ in
     enrollment = {
       enable = mkEnableOption ''
         new accounts through Authentik, created in the directory
-        (services.swag.directory with enrollment on the same host, and
+        (services.firn.directory with enrollment on the same host, and
         directorySource). An admin creates an invitation in the admin UI
         (Directory → Invitations, flow `slug`) and sends its link; following
         it, the person picks a username and password and lands in
@@ -343,13 +343,13 @@ in
         as `groups` (each must be in grantableGroups).
 
         Turning this on gates every login on accessGroup: existing users must
-        be members of it (declare it in services.swag.directory.users), or
+        be members of it (declare it in services.firn.directory.users), or
         they're told their account awaits approval. Superusers (akadmin) are
         exempt'';
 
       slug = mkOption {
         type = types.str;
-        default = "swag-enrollment";
+        default = "firn-enrollment";
         description = "Slug of the enrollment flow, the one invitations point at.";
       };
 
@@ -386,7 +386,7 @@ in
         description = ''
           Further groups an invitation may give (fixed data
           `{"groups": ["git-users"]}`). Must be declared in
-          services.swag.directory.groups.
+          services.firn.directory.groups.
         '';
       };
 
@@ -512,7 +512,7 @@ in
         authentik only on the first startup while no admin exists; afterwards
         ignored (manage the admin via the UI/API/blueprints). For ongoing
         declarative config (apps, providers, flows, outposts), use
-        services.swag.authentik.blueprints.
+        services.firn.authentik.blueprints.
       '';
     };
 
@@ -626,7 +626,7 @@ in
         OAuth2 provider client secrets to enforce, keyed by provider NAME —
         each value is the runtime path of a file holding the raw client secret.
         A boot-time oneshot (authentik-provider-secret-setup) waits for the
-        provider to exist (declare it via services.swag.authentik.blueprints, or make
+        provider to exist (declare it via services.firn.authentik.blueprints, or make
         it in the UI) and overwrites its client_secret with the file's value
         — the outpost-token pattern: the file is the single source of
         truth for authentik AND the consumer app, so no UI copy step exists.
@@ -639,7 +639,7 @@ in
     directorySource = {
       enable = mkEnableOption ''
         syncing users and groups from an LDAP directory. With
-        services.swag.directory on the same host the connection is
+        services.firn.directory on the same host the connection is
         configured for you, including Authentik's own bind account there
       '';
       name = mkOption {
@@ -656,7 +656,7 @@ in
         type = types.str;
         example = "ldap://127.0.0.1:3890";
         description = ''
-          LDAP server URI. Defaults to the local services.swag.directory
+          LDAP server URI. Defaults to the local services.firn.directory
           listener when that module is enabled on this host.
         '';
       };
@@ -664,7 +664,7 @@ in
         type = types.str;
         example = "dc=example,dc=com";
         description = ''
-          Base DN of the directory. Defaults to services.swag.directory.baseDn
+          Base DN of the directory. Defaults to services.firn.directory.baseDn
           when that module is enabled on this host.
         '';
       };
@@ -673,7 +673,7 @@ in
         default = "authentik";
         description = ''
           Directory account Authentik binds as (uid under ou=people). With
-          services.swag.directory on this host the account is declared there
+          services.firn.directory on this host the account is declared there
           automatically, in lldap_password_manager when passwordWriteback is
           on (lldap_strict_readonly otherwise).
         '';
@@ -683,7 +683,7 @@ in
         description = ''
           Runtime path to a file holding the bind account's password,
           readable by root. It reaches only the unit that stores it in
-          Authentik, as a systemd credential; with services.swag.directory on
+          Authentik, as a systemd credential; with services.firn.directory on
           this host it is also the account's managed password there.
         '';
       };
@@ -701,7 +701,7 @@ in
         description = ''
           Directory attribute holding each account's permanent ID (lldap and
           OpenLDAP: entryUUID). The sync stores it on the Authentik user, and
-          OIDC clients from services.swag.authentik.oidcClients send it to
+          OIDC clients from services.firn.authentik.oidcClients send it to
           apps as the user's ID (sub). It belongs to the directory account,
           so it survives the Authentik user being deleted and re-created,
           and a new account that reuses a username gets a new one. Users
@@ -713,7 +713,7 @@ in
       };
       subjectMap = mkOption {
         type = types.str;
-        default = "/run/swag-authentik/subject-map";
+        default = "/run/firn-authentik/subject-map";
         readOnly = true;
         description = ''
           File listing, one user per line, "<old ID> <new ID>": the hashed ID
@@ -816,7 +816,7 @@ in
       description = ''
         Open the firewall for the LDAP outpost (3389) when it is enabled and
         LAN-bound. The authentik server (9000/9443) binds loopback and is
-        fronted by swag web on port 80 (opened there), so no extra
+        fronted by firn web on port 80 (opened there), so no extra
         firewall hole is needed for the admin UI. Disable if you tunnel
         everything.
       '';

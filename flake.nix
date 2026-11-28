@@ -5,7 +5,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   # Tunnel options come with the default module; point this input at your
-  # own copy with inputs.nixos-swag.inputs.nixos-cloudflared.follows.
+  # own copy with inputs.nixos-firn.inputs.nixos-cloudflared.follows.
   inputs.nixos-cloudflared.url = "github:fortesoft-co/nixos-cloudflared";
   inputs.nixos-cloudflared.inputs.nixpkgs.follows = "nixpkgs";
   # Upstream Authentik module, brought in by nixosModules.authentik; follow it

@@ -1,8 +1,8 @@
 """Create one directory account per connection: the directory's enrollment
 endpoint.
 
-Run by swag-directory-enroll@.service, one instance per connection to
-/run/swag-directory-enroll.sock (Accept=yes; stdin and stdout are the
+Run by firn-directory-enroll@.service, one instance per connection to
+/run/firn-directory-enroll.sock (Accept=yes; stdin and stdout are the
 connection). Only members of the socket's group can connect: the systemd
 socket is 0660 and owned by it.
 
@@ -18,7 +18,7 @@ the groups. Only groups listed in grantableGroups can be given.
 
 A username is also taken while any app still holds it: every file in
 heldNamesDir lists names (one per line) that an app has an account under
-(apps publish them; see services.swag.directory.enrollment.heldNamesDir).
+(apps publish them; see services.firn.directory.enrollment.heldNamesDir).
 
 Reply, one JSON line: {"ok": true} or {"ok": false, "error": "<for the user>"}.
 

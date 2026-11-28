@@ -1,9 +1,9 @@
-# services.swag.authentik.directorySource against services.swag.directory:
+# services.firn.authentik.directorySource against services.firn.directory:
 # users and groups sync from lldap into Authentik, and a password set in
 # Authentik is written back to lldap.
 { pkgs, self }:
 pkgs.testers.runNixOSTest {
-  name = "swag-authentik-directory";
+  name = "firn-authentik-directory";
 
   nodes.machine =
     { pkgs, ... }:
@@ -15,7 +15,7 @@ pkgs.testers.runNixOSTest {
       ];
 
       # nginx in front, for the delete guard.
-      services.swag.web.enable = true;
+      services.firn.web.enable = true;
 
       virtualisation.memorySize = 6144;
       virtualisation.cores = 4;
@@ -31,7 +31,7 @@ pkgs.testers.runNixOSTest {
         wantedBy = [ "multi-user.target" ];
         before = [
           "lldap.service"
-          "swag-directory-provision.service"
+          "firn-directory-provision.service"
           "authentik-secrets.service"
           "authentik-directory-source-setup.service"
         ];
@@ -51,7 +51,7 @@ pkgs.testers.runNixOSTest {
       systemd.services.lldap.requires = [ "test-secrets.service" ];
       systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
 
-      services.swag.directory = {
+      services.firn.directory = {
         enable = true;
         baseDn = "dc=example,dc=com";
         adminPasswordFile = "/run/test-secrets/lldap-admin";
@@ -69,7 +69,7 @@ pkgs.testers.runNixOSTest {
         users.erin.email = "erin@example.com";
       };
 
-      services.swag.authentik = {
+      services.firn.authentik = {
         enable = true;
         secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";
         bootstrap = {
@@ -105,7 +105,7 @@ pkgs.testers.runNixOSTest {
     def get(path):
         return json.loads(machine.succeed(f"curl -sf {auth} '{api}{path}'"))
 
-    machine.wait_for_unit("swag-directory-provision.service")
+    machine.wait_for_unit("firn-directory-provision.service")
     machine.wait_for_unit("authentik.service")
     machine.wait_for_open_port(9000, timeout=600)
     machine.wait_for_unit("authentik-directory-source-setup.service", timeout=600)
@@ -162,10 +162,10 @@ pkgs.testers.runNixOSTest {
     with subtest("the subject map pairs each directory user's old ID with the new one"):
         machine.succeed("systemctl start authentik-subject-map.service")
         alice = get("/core/users/?username=alice")["results"][0]
-        lines = machine.succeed("cat /run/swag-authentik/subject-map").splitlines()
+        lines = machine.succeed("cat /run/firn-authentik/subject-map").splitlines()
         assert f"{alice['uid']} {uuid}" in lines, lines
         assert not any(akadmin["uid"] in l for l in lines), lines
-        assert machine.succeed("stat -c %a /run/swag-authentik/subject-map").strip() == "644"
+        assert machine.succeed("stat -c %a /run/firn-authentik/subject-map").strip() == "644"
 
     with subtest("a user that existed before the directory is recognized as from it"):
         # Authentik first, the directory account later: the sync links them by
@@ -183,7 +183,7 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl start authentik-subject-map.service")
         frank = get("/core/users/?username=frank")["results"][0]
         assert frank["pk"] == pk, "frank was re-created instead of linked"
-        lines = machine.succeed("cat /run/swag-authentik/subject-map").splitlines()
+        lines = machine.succeed("cat /run/firn-authentik/subject-map").splitlines()
         assert f"{frank['uid']} {entry_uuid('frank')}" in lines, lines
         # Whichever runs first records it: the subject map, or the setup.
         out = machine.succeed("journalctl -u authentik-subject-map -u authentik-directory-source-setup -o cat")
@@ -221,7 +221,7 @@ pkgs.testers.runNixOSTest {
         assert out == "204", out
 
     with subtest("the reset command rebuilds a directory user's Authentik side, same ID"):
-        out = machine.succeed("swag-authentik-reset-user --yes alice")
+        out = machine.succeed("firn-authentik-reset-user --yes alice")
         assert "Authentik side deleted" in out, out
         machine.wait_until_succeeds(
             f"curl -sf {auth} '{api}/core/users/?username=alice' | jq -e '.results[0].attributes.upn == \"{uuid}\"'",
@@ -230,7 +230,7 @@ pkgs.testers.runNixOSTest {
         again = get("/core/users/?username=alice")["results"][0]
         assert again["pk"] != alice["pk"], "alice was not re-created"
         alice = again
-        machine.fail("swag-authentik-reset-user --yes akadmin")
+        machine.fail("firn-authentik-reset-user --yes akadmin")
 
     with subtest("a password set in Authentik is written back to the directory"):
         machine.succeed(

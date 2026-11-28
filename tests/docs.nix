@@ -10,7 +10,7 @@ let
     (import "${pkgs.path}/nixos/lib/eval-config.nix" {
       system = pkgs.stdenv.hostPlatform.system;
       modules = [ self.nixosModules.default ];
-    }).options.services.swag;
+    }).options.services.firn;
 
   names = map (o: o.name) (
     lib.filter (o: o.visible && !o.internal) (lib.optionAttrSetToDocList options)
@@ -19,7 +19,7 @@ let
   # leaves.
   leaves = lib.filter (n: !lib.any (m: lib.hasPrefix "${n}." m) names) names;
 
-  # services.swag.<module>.<rest> → { page; written = how the page names it }.
+  # services.firn.<module>.<rest> → { page; written = how the page names it }.
   entry =
     name:
     let
@@ -39,9 +39,9 @@ let
         written = lib.concatStringsSep "." (if module == "accounts" then lib.drop 1 rest else rest);
       };
 
-  expected = pkgs.writeText "swag-options.json" (builtins.toJSON (map entry leaves));
+  expected = pkgs.writeText "firn-options.json" (builtins.toJSON (map entry leaves));
 in
-pkgs.runCommand "swag-docs"
+pkgs.runCommand "firn-docs"
   {
     nativeBuildInputs = [ pkgs.python3 ];
     docs = lib.fileset.toSource {

@@ -1,11 +1,11 @@
 # User directory — lldap as the source of truth for users and groups.
 #
-# Runs nixpkgs' services.lldap and provisions services.swag.directory.users
-# and .groups into it (swag-directory-provision, a oneshot driving lldap's
+# Runs nixpkgs' services.lldap and provisions services.firn.directory.users
+# and .groups into it (firn-directory-provision, a oneshot driving lldap's
 # GraphQL API). Other services consume the directory over LDAP: Authentik
 # syncs users from it, LDAP-only apps can bind to it directly.
 #
-# Enrollment (optional): swag-directory-enroll.socket, one instance per
+# Enrollment (optional): firn-directory-enroll.socket, one instance per
 # connection, creates accounts for a sign-up front end (Authentik's
 # enrollment flow). The socket's group is the access control; the instance
 # grants only grantableGroups (see enroll.py).
@@ -29,28 +29,28 @@
 }:
 with lib;
 let
-  cfg = config.services.swag.directory;
+  cfg = config.services.firn.directory;
   state = import ../../lib/state.nix { inherit lib pkgs; };
 
   # Integration blocks are wrapped in optionalAttrs on the option's existence
   # (options never depend on config, so no recursion): a false mkIf still
   # counts as a definition, which fails when the other module isn't imported.
-  webDeclared = options.services ? swag.web;
-  hasWeb = options.services ? swag.web && config.services.swag.web.enable;
-  hasDns = options.services ? swag.dns && config.services.swag.dns.enable;
+  webDeclared = options.services ? firn.web;
+  hasWeb = options.services ? firn.web && config.services.firn.web.enable;
+  hasDns = options.services ? firn.dns && config.services.firn.dns.enable;
 
   dashboardDomain =
     if cfg.dashboard.domain != null then
       cfg.dashboard.domain
     else if hasDns then
-      "ldap.${config.services.swag.dns.internalDomain}"
+      "ldap.${config.services.firn.dns.internalDomain}"
     else
       null;
 
   # Read from the vhost, so a host overriding its tls directly counts too.
   dashboardTls =
     hasWeb && dashboardDomain != null
-    && (config.services.swag.web.vhosts.${dashboardDomain}.tls or false);
+    && (config.services.firn.web.vhosts.${dashboardDomain}.tls or false);
 
   # systemd places LoadCredential= files here (CREDENTIALS_DIRECTORY).
   lldapCreds = "/run/credentials/lldap.service";
@@ -61,7 +61,7 @@ let
 
   # The units' Python, next to the lldap client they share (a store path,
   # so the script directory on sys.path can't be written to).
-  scripts = pkgs.runCommand "swag-directory-scripts" { } ''
+  scripts = pkgs.runCommand "firn-directory-scripts" { } ''
     mkdir $out
     cp ${./lldap.py} $out/lldap.py
     cp ${./provision.py} $out/provision.py
@@ -80,7 +80,7 @@ let
     ldapwhoami = "${pkgs.openldap}/bin/ldapwhoami";
   };
 
-  provisionConfig = pkgs.writeText "swag-directory.json" (
+  provisionConfig = pkgs.writeText "firn-directory.json" (
     builtins.toJSON (
       lldapClientConfig
       // {
@@ -95,7 +95,7 @@ let
   );
 
   en = cfg.enrollment;
-  enrollConfig = pkgs.writeText "swag-directory-enroll.json" (
+  enrollConfig = pkgs.writeText "firn-directory-enroll.json" (
     builtins.toJSON (lldapClientConfig // { inherit (en) grantableGroups minPasswordLength heldNamesDir; })
   );
 
@@ -118,14 +118,14 @@ let
     UMask = "0077";
   };
 
-  groupsConfig = pkgs.writeText "swag-directory-groups.json" (
+  groupsConfig = pkgs.writeText "firn-directory-groups.json" (
     builtins.toJSON (lldapClientConfig // { groups = attrNames cfg.groups; })
   );
   # Splits groups.py's output into one file per group, replacing a file
   # only when it changed (so watchers fire on real changes). Runs as root
   # after the sandboxed script, which can't write there.
   groupsOut = "${dirOf cfg.groupMembers}/.groups.out";
-  publishGroups = pkgs.writeShellScript "swag-directory-groups-publish" ''
+  publishGroups = pkgs.writeShellScript "firn-directory-groups-publish" ''
     set -eu
     dir=${cfg.groupMembers}
     for g in ${escapeShellArgs (attrNames cfg.groups)}; do
@@ -169,7 +169,7 @@ in
       assertions = [
         {
           assertion = all (u: u.initialPasswordFile == null || u.passwordFile == null) (attrValues cfg.users);
-          message = "services.swag.directory.users: set initialPasswordFile or passwordFile on a user, not both.";
+          message = "services.firn.directory.users: set initialPasswordFile or passwordFile on a user, not both.";
         }
         {
           # lldap's built-in admin may be declared for its email, name and
@@ -178,15 +178,15 @@ in
             !(cfg.users ? ${cfg.adminUsername})
             || (cfg.users.${cfg.adminUsername}.initialPasswordFile == null
               && cfg.users.${cfg.adminUsername}.passwordFile == null);
-          message = "services.swag.directory.users.${cfg.adminUsername} is lldap's built-in admin: its password is adminPasswordFile. Declare its email, display name and groups only.";
+          message = "services.firn.directory.users.${cfg.adminUsername} is lldap's built-in admin: its password is adminPasswordFile. Declare its email, display name and groups only.";
         }
         {
           assertion = all (g: builtins.match "[A-Za-z0-9_][A-Za-z0-9._-]*" g != null) (attrNames cfg.groups);
-          message = "services.swag.directory.groups: names may use letters, digits, '.', '_' and '-', and not start with '.' or '-' (each becomes a file under groupMembers).";
+          message = "services.firn.directory.groups: names may use letters, digits, '.', '_' and '-', and not start with '.' or '-' (each becomes a file under groupMembers).";
         }
         {
           assertion = unknownGroups == [ ];
-          message = "services.swag.directory.users reference undeclared groups: ${concatStringsSep ", " unknownGroups}. Declare them in services.swag.directory.groups.";
+          message = "services.firn.directory.users reference undeclared groups: ${concatStringsSep ", " unknownGroups}. Declare them in services.firn.directory.groups.";
         }
       ];
 
@@ -223,11 +223,11 @@ in
 
       # Group members for apps (groupMembers): after every provisioning run
       # and every 10 minutes, so changes made in lldap's UI arrive too.
-      systemd.services.swag-directory-groups = {
+      systemd.services.firn-directory-groups = {
         description = "Publish directory group members for apps";
-        after = [ "lldap.service" "swag-directory-provision.service" ];
+        after = [ "lldap.service" "firn-directory-provision.service" ];
         requires = [ "lldap.service" ];
-        wantedBy = [ "swag-directory-provision.service" ];
+        wantedBy = [ "firn-directory-provision.service" ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${python} ${scripts}/groups.py ${groupsConfig}";
@@ -241,7 +241,7 @@ in
         }
         // adminUnitHardening;
       };
-      systemd.timers.swag-directory-groups = {
+      systemd.timers.firn-directory-groups = {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "5min";
@@ -249,7 +249,7 @@ in
         };
       };
 
-      systemd.services.swag-directory-provision = {
+      systemd.services.firn-directory-provision = {
         description = "Provision declared users and groups into lldap";
         after = [ "lldap.service" ];
         requires = [ "lldap.service" ];
@@ -277,17 +277,17 @@ in
       assertions = [
         {
           assertion = all (g: cfg.groups ? ${g}) en.grantableGroups;
-          message = "services.swag.directory.enrollment.grantableGroups must be declared in services.swag.directory.groups: ${concatStringsSep ", " (filter (g: !(cfg.groups ? ${g})) en.grantableGroups)}.";
+          message = "services.firn.directory.enrollment.grantableGroups must be declared in services.firn.directory.groups: ${concatStringsSep ", " (filter (g: !(cfg.groups ? ${g})) en.grantableGroups)}.";
         }
         {
           assertion = !(any (g: elem g builtinGroups) en.grantableGroups);
-          message = "services.swag.directory.enrollment.grantableGroups can't include lldap's built-in groups (${concatStringsSep ", " builtinGroups}).";
+          message = "services.firn.directory.enrollment.grantableGroups can't include lldap's built-in groups (${concatStringsSep ", " builtinGroups}).";
         }
       ];
 
       users.groups.${en.clientGroup} = { };
 
-      systemd.sockets.swag-directory-enroll = {
+      systemd.sockets.firn-directory-enroll = {
         description = "Directory enrollment endpoint";
         wantedBy = [ "sockets.target" ];
         socketConfig = {
@@ -300,11 +300,11 @@ in
         };
       };
 
-      systemd.services."swag-directory-enroll@" = {
+      systemd.services."firn-directory-enroll@" = {
         description = "Create a directory account";
         after = [
           "lldap.service"
-          "swag-directory-provision.service"
+          "firn-directory-provision.service"
         ];
         requires = [ "lldap.service" ];
         serviceConfig = {
@@ -348,9 +348,9 @@ in
       }
     ]))
 
-    # Admin web UI on swag web.
+    # Admin web UI on firn web.
     (optionalAttrs webDeclared (mkIf (hasWeb && dashboardDomain != null) {
-      services.swag.web.vhosts.${dashboardDomain} = {
+      services.firn.web.vhosts.${dashboardDomain} = {
         host = "127.0.0.1";
         port = cfg.http.port;
         tls = mkDefault cfg.dashboard.tls;

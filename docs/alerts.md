@@ -1,6 +1,6 @@
 # alerts
 
-`nixosModules.alerts` · options under `services.swag.alerts`
+`nixosModules.alerts` · options under `services.firn.alerts`
 
 A message when something breaks: a unit fails, and you hear about it once,
 with the failed run's last journal lines. While it keeps failing you hear
@@ -10,7 +10,7 @@ speaks works: ntfy, Gotify, Matrix, email, Discord, Telegram, Pushover and
 about a hundred more.
 
 ```nix
-services.swag.alerts = {
+services.firn.alerts = {
   enable = true;
   urlsFile = "/run/secrets/alert-urls";
 };
@@ -33,7 +33,7 @@ from the directory, more than the limit of 5 per run; removing none. Check the d
 
 ## What's watched
 
-- **`scope = "swag"`** (the default): the stack's own units on this host:
+- **`scope = "firn"`** (the default): the stack's own units on this host:
   the directory and its provisioning, Authentik and its setup units, app
   accounts, certificates, nginx, dnsmasq, the tunnel, and state setup.
   Add your own with `units`, e.g. a backup job.
@@ -41,8 +41,8 @@ from the directory, more than the limit of 5 per run; removing none. Check the d
   write, with no per-unit config.
 
 Under the hood, each watched unit gets a drop-in with
-`OnFailure=swag-alert-failed@%N.service` and
-`OnSuccess=swag-alert-ok@%N.service` (with `"all"`, one drop-in for every
+`OnFailure=firn-alert-failed@%N.service` and
+`OnSuccess=firn-alert-ok@%N.service` (with `"all"`, one drop-in for every
 service). The alert units clear both for themselves, so an alert that
 fails never sets off another. Check what a unit has with
 `systemctl show -p OnFailure <unit>`.
@@ -50,16 +50,16 @@ fails never sets off another. Check what a unit has with
 ## How it behaves
 
 - **Once per failing streak.** A failure marks the unit as failing in
-  `/run/swag-alerts`; failures while it's marked send nothing; the first
+  `/run/firn-alerts`; failures while it's marked send nothing; the first
   success sends "recovered" and clears the mark. The marks are in `/run`,
   so a unit still failing after a reboot is reported once more.
 - **Retried.** Delivery is tried again for about eight minutes, so a
   failure early in boot still gets out once the network is up. One that
   still can't be delivered leaves no mark, so the next failure tries again;
   the alert unit fails, and the journal says why
-  (`journalctl -u 'swag-alert-*'`).
+  (`journalctl -u 'firn-alert-*'`).
 - **Cheap when all is well.** With `scope = "all"`, every service that
-  finishes cleanly starts `swag-alert-ok@`, which checks for a mark and
+  finishes cleanly starts `firn-alert-ok@`, which checks for a mark and
   exits.
 
 ## Keep the alert path outside what it watches
@@ -79,9 +79,9 @@ Kuma are self-hostable).
 
 Apprise URLs often carry a token, so `urlsFile` is a runtime file, root
 only. It reaches the alert units as a systemd credential, never a command
-line or the Nix store. The units run as the `swag-alerts` system user, in
+line or the Nix store. The units run as the `firn-alerts` system user, in
 the `systemd-journal` group to read the failed run's lines. Journal lines
-are sent as they are: the swag modules never log secrets, but a unit you
+are sent as they are: the firn modules never log secrets, but a unit you
 add with `units` or `scope = "all"` might, so lower `journalLines` (0 sends
 none) if that matters.
 
@@ -106,7 +106,7 @@ credentials through `serviceConfig.LoadCredential`.
 | `enable` | `false` | Send alerts. Needs `urlsFile` or `command`. |
 | `urlsFile` | `null` | Runtime file of Apprise URLs, one per line. |
 | `command` | `null` | A command that gets each alert as JSON on stdin. |
-| `scope` | `"swag"` | `"swag"`: the stack's units plus `units`; `"all"`: every service. |
-| `units` | `[ ]` | More units to watch with `"swag"`, full names (`backup.service`). |
+| `scope` | `"firn"` | `"firn"`: the stack's units plus `units`; `"all"`: every service. |
+| `units` | `[ ]` | More units to watch with `"firn"`, full names (`backup.service`). |
 | `journalLines` | `20` | Journal lines per alert, from the failed run. |
 | `serviceConfig` | `{ }` | Merged into the alert units, e.g. credentials for `command`. |

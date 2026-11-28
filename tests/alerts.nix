@@ -1,6 +1,6 @@
-# services.swag.alerts: a failing unit sends one alert through Apprise and
+# services.firn.alerts: a failing unit sends one alert through Apprise and
 # the command, failing again sends nothing, the first success says it
-# recovered; scope "swag" leaves other units alone, scope "all" watches
+# recovered; scope "firn" leaves other units alone, scope "all" watches
 # them; an alert that can't be sent is tried again on the next failure and
 # never alerts about itself; the Apprise URLs (they carry a token) are on
 # no command line and in no journal.
@@ -56,24 +56,24 @@ let
         wantedBy = [ "multi-user.target" ];
         serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${receiver}";
       };
-      systemd.services.swag-test-flaky = flaky "swag-test-flaky";
+      systemd.services.firn-test-flaky = flaky "firn-test-flaky";
       systemd.services.plain-flaky = flaky "plain-flaky";
 
-      services.swag.alerts = {
+      services.firn.alerts = {
         enable = true;
         urlsFile = "/run/test-secrets/alert-urls";
       };
     };
 in
 pkgs.testers.runNixOSTest {
-  name = "swag-alerts";
+  name = "firn-alerts";
 
   nodes.focused =
     { pkgs, ... }:
     {
       imports = [ common ];
-      systemd.tmpfiles.rules = [ "d /var/lib/command-out 0700 swag-alerts swag-alerts -" ];
-      services.swag.alerts = {
+      systemd.tmpfiles.rules = [ "d /var/lib/command-out 0700 firn-alerts firn-alerts -" ];
+      services.firn.alerts = {
         command = "${pkgs.writeShellScript "keep" "cat >> /var/lib/command-out/events; echo >> /var/lib/command-out/events"}";
         serviceConfig.ReadWritePaths = [ "/var/lib/command-out" ];
       };
@@ -81,7 +81,7 @@ pkgs.testers.runNixOSTest {
 
   nodes.wide = {
     imports = [ common ];
-    services.swag.alerts.scope = "all";
+    services.firn.alerts.scope = "all";
   };
 
   testScript = ''
@@ -108,47 +108,47 @@ pkgs.testers.runNixOSTest {
         m.wait_for_unit("test-secrets.service")
 
     with subtest("a failing unit sends one alert, with its journal lines"):
-        focused.succeed("touch /run/swag-test-flaky-fail")
-        focused.fail("systemctl start swag-test-flaky")
+        focused.succeed("touch /run/firn-test-flaky-fail")
+        focused.fail("systemctl start firn-test-flaky")
         [alert] = wait_received(focused, 1)
-        assert "swag-test-flaky.service failed" in alert["title"], alert
+        assert "firn-test-flaky.service failed" in alert["title"], alert
         assert "failing on purpose" in alert["message"], alert
         assert alert["type"] == "failure", alert
         focused.wait_until_succeeds("test $(grep -c . /var/lib/command-out/events) -eq 1")
         [ev] = events(focused)
-        assert ev["event"] == "failed" and ev["unit"] == "swag-test-flaky.service", ev
+        assert ev["event"] == "failed" and ev["unit"] == "firn-test-flaky.service", ev
         assert ev["host"] == "focused", ev
         assert any("failing on purpose" in l for l in ev["lines"]), ev
 
     with subtest("failing again sends nothing more"):
-        focused.fail("systemctl start swag-test-flaky")
+        focused.fail("systemctl start firn-test-flaky")
         focused.wait_until_succeeds(
-            "journalctl -u swag-alert-failed@swag-test-flaky.service | grep -q 'already reported'"
+            "journalctl -u firn-alert-failed@firn-test-flaky.service | grep -q 'already reported'"
         )
         assert len(received(focused)) == 1
         assert len(events(focused)) == 1
 
     with subtest("the first success says it recovered, later ones nothing"):
-        focused.succeed("rm /run/swag-test-flaky-fail")
-        focused.succeed("systemctl start swag-test-flaky")
+        focused.succeed("rm /run/firn-test-flaky-fail")
+        focused.succeed("systemctl start firn-test-flaky")
         got = wait_received(focused, 2)
-        assert "swag-test-flaky.service recovered" in got[1]["title"], got
+        assert "firn-test-flaky.service recovered" in got[1]["title"], got
         assert got[1]["type"] == "success", got
         focused.wait_until_succeeds("test $(grep -c . /var/lib/command-out/events) -eq 2")
         assert events(focused)[1]["event"] == "recovered"
-        focused.succeed("systemctl start swag-test-flaky")
-        focused.succeed("systemctl start swag-test-flaky")
-        focused.succeed("test ! -e /run/swag-alerts/swag-test-flaky.service")
+        focused.succeed("systemctl start firn-test-flaky")
+        focused.succeed("systemctl start firn-test-flaky")
+        focused.succeed("test ! -e /run/firn-alerts/firn-test-flaky.service")
         assert len(received(focused)) == 2
 
-    with subtest("scope swag watches the stack's units, not others"):
-        out = focused.succeed("systemctl show -p OnFailure --value swag-test-flaky.service")
-        assert "swag-alert-failed@swag-test-flaky.service" in out, out
+    with subtest("scope firn watches the stack's units, not others"):
+        out = focused.succeed("systemctl show -p OnFailure --value firn-test-flaky.service")
+        assert "firn-alert-failed@firn-test-flaky.service" in out, out
         assert focused.succeed("systemctl show -p OnFailure --value plain-flaky.service").strip() == ""
         assert focused.succeed("systemctl show -p OnFailure --value receiver.service").strip() == ""
 
     with subtest("scope all watches every service, early-boot ones included"):
-        assert "swag-alert-failed@receiver.service" in wide.succeed(
+        assert "firn-alert-failed@receiver.service" in wide.succeed(
             "systemctl show -p OnFailure --value receiver.service"
         )
         # An early-boot oneshot that doesn't remain active: its OnSuccess
@@ -163,21 +163,21 @@ pkgs.testers.runNixOSTest {
         wide.succeed("touch /run/plain-flaky-fail")
         wide.fail("systemctl start plain-flaky")
         wide.wait_until_succeeds(
-            "journalctl -u swag-alert-failed@plain-flaky.service | grep -q 'trying again'"
+            "journalctl -u firn-alert-failed@plain-flaky.service | grep -q 'trying again'"
         )
         wide.succeed("systemctl start receiver.service")
         [alert] = wait_received(wide, 1)
         assert "plain-flaky.service failed" in alert["title"], alert
 
     with subtest("an alert unit that fails sets off no other alert"):
-        assert wide.succeed("systemctl show -p OnFailure --value swag-alert-failed@plain-flaky.service").strip() == ""
-        assert wide.succeed("systemctl show -p OnSuccess --value swag-alert-ok@plain-flaky.service").strip() == ""
-        wide.fail("systemctl list-units --all --plain --no-legend 'swag-alert-*@swag-alert-*' | grep .")
+        assert wide.succeed("systemctl show -p OnFailure --value firn-alert-failed@plain-flaky.service").strip() == ""
+        assert wide.succeed("systemctl show -p OnSuccess --value firn-alert-ok@plain-flaky.service").strip() == ""
+        wide.fail("systemctl list-units --all --plain --no-legend 'firn-alert-*@firn-alert-*' | grep .")
 
     with subtest("the Apprise URLs are on no command line and in no journal"):
         for m in (focused, wide):
             m.fail("journalctl -o cat | grep -F s3cr3t-token")
-            m.fail("systemctl cat 'swag-alert-failed@x.service' | grep -F s3cr3t-token")
+            m.fail("systemctl cat 'firn-alert-failed@x.service' | grep -F s3cr3t-token")
             m.fail("grep -rF s3cr3t-token /etc/systemd")
   '';
 }

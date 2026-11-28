@@ -1,7 +1,7 @@
 """Tell someone a unit failed, or recovered.
 
-Run by swag-alert-failed@<unit>.service (OnFailure=) and
-swag-alert-ok@<unit>.service (OnSuccess=):
+Run by firn-alert-failed@<unit>.service (OnFailure=) and
+firn-alert-ok@<unit>.service (OnSuccess=):
   argv[1]   "failed" or "ok"
   argv[2]   JSON config (non-secret): see default.nix
 
@@ -30,7 +30,7 @@ mode = sys.argv[1]
 cfg = json.load(open(sys.argv[2]))
 unit = os.environ.get("MONITOR_UNIT")
 if not unit:
-    sys.exit("swag-alert: MONITOR_UNIT is not set; this runs from OnFailure=/OnSuccess=")
+    sys.exit("firn-alert: MONITOR_UNIT is not set; this runs from OnFailure=/OnSuccess=")
 
 host = socket.gethostname()
 mark = os.path.join(cfg["stateDir"], unit.replace("/", "_"))
@@ -114,4 +114,4 @@ elif mode == "ok":
     print("%s recovered; reported" % unit)
 
 else:
-    sys.exit("swag-alert: unknown mode %r" % mode)
+    sys.exit("firn-alert: unknown mode %r" % mode)

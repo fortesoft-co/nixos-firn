@@ -1,4 +1,4 @@
-# services.swag.accounts against two made-up apps, so no real app is
+# services.firn.accounts against two made-up apps, so no real app is
 # needed: "notes" keeps accounts in SQLite and uses the built-in SQL
 # adapter (found by directory ID, every op); "media" has a command adapter
 # that finds people by username and can only revoke sessions. A third,
@@ -99,7 +99,7 @@ let
   );
 in
 pkgs.testers.runNixOSTest {
-  name = "swag-accounts";
+  name = "firn-accounts";
 
   nodes.machine =
     { config, pkgs, ... }:
@@ -155,7 +155,7 @@ pkgs.testers.runNixOSTest {
         '';
       };
 
-      services.swag.accounts = {
+      services.firn.accounts = {
         notes = {
           accessGroup = "users";
           membersFile = "/run/test/users";
@@ -252,7 +252,7 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     for app in ("notes", "drafts", "notespg", "media"):
-        machine.wait_until_succeeds(f"journalctl -u swag-accounts-{app} -o cat | grep -E 'blocked|dry run|failed'", timeout=60)
+        machine.wait_until_succeeds(f"journalctl -u firn-accounts-{app} -o cat | grep -E 'blocked|dry run|failed'", timeout=60)
 
     with subtest("people outside the group are blocked and their sessions revoked"):
         assert disabled("carol")
@@ -263,7 +263,7 @@ pkgs.testers.runNixOSTest {
     with subtest("local accounts and an admin's block are left alone"):
         assert not disabled("admin")
         assert disabled("dave")
-        state = json.loads(machine.succeed("cat /var/lib/swag-accounts/notes/state.json"))
+        state = json.loads(machine.succeed("cat /var/lib/firn-accounts/notes/state.json"))
         assert state == {"blocked": ["3"]}, state
 
     with subtest("an account known by an old ID is linked to the new one, not blocked"):
@@ -286,10 +286,10 @@ pkgs.testers.runNixOSTest {
     with subtest("dry run changes nothing"):
         assert not disabled("carol", "drafts")
         assert notes("SELECT count(*) FROM links", "drafts") == "0"
-        out = journal("swag-accounts-drafts")
+        out = journal("firn-accounts-drafts")
         assert "carol: not in the group; would block (dry run)" in out, out
         assert "bob: would link its new ID (dry run)" in out, out
-        machine.fail("test -e /var/lib/swag-accounts/drafts/state.json")
+        machine.fail("test -e /var/lib/firn-accounts/drafts/state.json")
 
     with subtest("an app that can't block: sessions revoked once, matched by name"):
         m = media()
@@ -298,7 +298,7 @@ pkgs.testers.runNixOSTest {
         assert m["guest"]["sessions"] == 1, m
         machine.succeed("cat /run/held-names/media | grep -qx guest")
         machine.succeed("python3 -c 'import json; p=\"/var/lib/media/users.json\"; u=json.load(open(p)); u[1][\"sessions\"]=5; json.dump(u, open(p,\"w\"))'")
-        assert rerun("swag-accounts-media") == 0
+        assert rerun("firn-accounts-media") == 0
         assert media()["carol"]["sessions"] == 5, "revoked again"
 
     with subtest("back in the group: our block is lifted, the admin's stays"):
@@ -310,45 +310,45 @@ pkgs.testers.runNixOSTest {
         machine.succeed("printf 'id-alice alice\\nid-bob bob\\nid-carol carol\\nid-dave dave\\nold-eve eve\\n' > /run/test/users")
         notes("INSERT INTO accounts (id, name, sso_id) VALUES (6, 'eve', 'old-eve')")
         machine.succeed("printf 'old-bob id-bob\\nold-eve id-alice\\n' > /run/test/subject-map")
-        machine.wait_until_succeeds("journalctl -u swag-accounts-notes -o cat | grep -q 'eve: its new ID already belongs to alice'", timeout=60)
+        machine.wait_until_succeeds("journalctl -u firn-accounts-notes -o cat | grep -q 'eve: its new ID already belongs to alice'", timeout=60)
         assert notes("SELECT count(*) FROM links WHERE account_id = 6") == "0"
-        assert rerun("swag-accounts-notes") != 0
+        assert rerun("firn-accounts-notes") != 0
         machine.succeed("printf 'old-bob id-bob\\n' > /run/test/subject-map")
 
     with subtest("more blocks than the limit: none applied, held names still published"):
         notes("INSERT INTO orgs VALUES ('newco')")
         machine.succeed("printf 'id-dave dave\\n' > /run/test/users")
-        machine.wait_until_succeeds("journalctl -u swag-accounts-notes -o cat | grep -q 'more than the limit of 2 per run; blocking none'", timeout=60)
-        assert rerun("swag-accounts-notes") != 0
+        machine.wait_until_succeeds("journalctl -u firn-accounts-notes -o cat | grep -q 'more than the limit of 2 per run; blocking none'", timeout=60)
+        assert rerun("firn-accounts-notes") != 0
         for name in ("alice", "bob", "carol", "eve"):
             assert not disabled(name), name
         machine.succeed("grep -qx newco /run/held-names/notes")
 
     with subtest("a configured subject map that isn't there: nobody is checked"):
         machine.succeed("mv /run/test/subject-map /run/test/subject-map.bak")
-        assert rerun("swag-accounts-notes") == 0
-        assert "subject-map: not there yet; checking nobody until it is" in journal("swag-accounts-notes")
+        assert rerun("firn-accounts-notes") == 0
+        assert "subject-map: not there yet; checking nobody until it is" in journal("firn-accounts-notes")
         for name in ("alice", "bob", "carol", "eve"):
             assert not disabled(name), name
         machine.succeed("mv /run/test/subject-map.bak /run/test/subject-map")
 
     with subtest("no members file: nothing changes"):
         machine.succeed("rm /run/test/users")
-        assert rerun("swag-accounts-notes") == 0
-        assert "not there yet; nothing to compare with" in journal("swag-accounts-notes")
+        assert rerun("firn-accounts-notes") == 0
+        assert "not there yet; nothing to compare with" in journal("firn-accounts-notes")
         for name in ("alice", "bob", "carol", "eve"):
             assert not disabled(name), name
 
     with subtest("a failed list changes nothing, names are still published"):
         machine.succeed("printf 'id-alice alice\\nid-bob bob\\n' > /run/test/users")
-        rerun("swag-accounts-media")
+        rerun("firn-accounts-media")
         before = media()
         for u in before.values():
             u["sessions"] = 7
         machine.succeed(f"echo '{json.dumps(list(before.values()))}' > /var/lib/media/users.json")
         machine.succeed("touch /run/test/media-fail-list")
         machine.succeed("python3 -c 'import json; p=\"/var/lib/media/users.json\"; u=json.load(open(p)); u.append({\"id\":\"m4\",\"name\":\"zed\",\"linked\":False,\"sessions\":1}); json.dump(u, open(p,\"w\"))'")
-        assert rerun("swag-accounts-media") != 0
+        assert rerun("firn-accounts-media") != 0
         after = media()
         assert all(after[n]["sessions"] == 7 for n in before), after
         machine.succeed("grep -qx zed /run/held-names/media")

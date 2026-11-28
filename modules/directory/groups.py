@@ -1,12 +1,12 @@
 """Print every group's members, for apps that act on membership.
 
-Run by swag-directory-groups.service with:
+Run by firn-directory-groups.service with:
   argv[1]          JSON config (non-secret): see default.nix
   $CREDENTIALS_DIRECTORY/admin-password    lldap admin password
 
 Prints "GROUP <group> <user's directory ID> <username>" per membership;
 the unit's wrapper turns them into one file per group under
-services.swag.directory.groupMembers. The directory ID is the account's
+services.firn.directory.groupMembers. The directory ID is the account's
 uuid (LDAP entryUUID), the ID Authentik sends apps for directory users.
 Every declared group gets a file, an empty one when it has no members.
 """

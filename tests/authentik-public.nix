@@ -1,4 +1,4 @@
-# services.swag.authentik.dashboard.publicDomain + mfa: one login hostname
+# services.firn.authentik.dashboard.publicDomain + mfa: one login hostname
 # inside and out, the admin interface refused to tunnel requests, the local
 # name redirecting to the public one, and a second factor demanded at login.
 # There is no network for ACME here; nginx serves the placeholder
@@ -38,7 +38,7 @@ let
   '';
 in
 pkgs.testers.runNixOSTest {
-  name = "swag-authentik-public";
+  name = "firn-authentik-public";
 
   nodes.machine =
     { pkgs, ... }:
@@ -79,7 +79,7 @@ pkgs.testers.runNixOSTest {
         defaults.email = "admin@example.com";
       };
 
-      services.swag.dns = {
+      services.firn.dns = {
         enable = true;
         domain = "example.com";
         label = "lan";
@@ -87,13 +87,13 @@ pkgs.testers.runNixOSTest {
         upstreamServers = [ "127.0.0.53" ];
       };
 
-      services.swag.web = {
+      services.firn.web = {
         enable = true;
         acme.dnsProvider = "cloudflare";
         acme.dnsCredentials.CF_DNS_API_TOKEN = "/run/test-secrets/dns-token";
       };
 
-      services.swag.authentik = {
+      services.firn.authentik = {
         enable = true;
         secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";
         bootstrap = {

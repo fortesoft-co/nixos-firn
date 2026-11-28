@@ -1,4 +1,4 @@
-# Option types shared by the nixos-swag modules.
+# Option types shared by the nixos-firn modules.
 { lib }:
 {
   # A secret the host provides at runtime (agenix, sops-nix, systemd

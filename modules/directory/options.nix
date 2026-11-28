@@ -8,7 +8,7 @@ let
   inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
 in
 {
-  options.services.swag.directory = {
+  options.services.firn.directory = {
     enable = mkEnableOption "the user directory (lldap): users and groups as the source of truth for the other services";
 
     baseDn = mkOption {
@@ -50,11 +50,11 @@ in
     stateDir = mkOption {
       type = types.str;
       default =
-        if config.services.swag.stateDir != null then
-          "${config.services.swag.stateDir}/lldap"
+        if config.services.firn.stateDir != null then
+          "${config.services.firn.stateDir}/lldap"
         else
           "/var/lib/lldap";
-      defaultText = literalExpression ''"''${services.swag.stateDir}/lldap", or "/var/lib/lldap" when that is null'';
+      defaultText = literalExpression ''"''${services.firn.stateDir}/lldap", or "/var/lib/lldap" when that is null'';
       description = ''
         Where lldap's database lives: the directory itself, every user's ID
         included. Losing it means new IDs for everyone, and apps that know
@@ -69,21 +69,21 @@ in
     enrollment = {
       enable = mkEnableOption ''
         the enrollment endpoint: a local socket through which a sign-up front
-        end (services.swag.authentik.enrollment) creates directory accounts.
+        end (services.firn.authentik.enrollment) creates directory accounts.
         One instance per connection; it holds the lldap admin password as a
         systemd credential, and only members of clientGroup can connect
       '';
 
       socket = mkOption {
         type = types.str;
-        default = "/run/swag-directory-enroll.sock";
+        default = "/run/firn-directory-enroll.sock";
         readOnly = true;
         description = "Path of the enrollment socket.";
       };
 
       clientGroup = mkOption {
         type = types.str;
-        default = "swag-directory-enroll-clients";
+        default = "firn-directory-enroll-clients";
         description = ''
           Unix group allowed to connect to the socket (mode 0660). Add the
           front end's unit to it with SupplementaryGroups.
@@ -97,14 +97,14 @@ in
         description = ''
           Groups an enrollment may put the new account in; a request asking
           for any other group is refused. Each must be declared in
-          services.swag.directory.groups, and lldap's built-in groups
+          services.firn.directory.groups, and lldap's built-in groups
           (lldap_admin, …) can never be granted.
         '';
       };
 
       heldNamesDir = mkOption {
         type = types.str;
-        default = "/run/swag-directory/held-names";
+        default = "/run/firn-directory/held-names";
         readOnly = true;
         description = ''
           Directory where apps list the usernames they still have accounts
@@ -125,13 +125,13 @@ in
 
     groupMembers = mkOption {
       type = types.str;
-      default = "/run/swag-directory/groups";
+      default = "/run/firn-directory/groups";
       readOnly = true;
       description = ''
         Directory with one file per declared group, one member per line:
         "<directory ID> <username>", the directory ID being the account's
         uuid (LDAP entryUUID, what Authentik sends apps as the user's ID).
-        Written by swag-directory-groups.service after provisioning and
+        Written by firn-directory-groups.service after provisioning and
         every 10 minutes, each file replaced only when it changed. For
         app-side modules that act on membership, e.g. blocking sign-in for
         people who left a group. Mode 0644; usernames and IDs only.
@@ -168,8 +168,8 @@ in
       type = types.nullOr types.str;
       default = null;
       description = ''
-        server_name for lldap's admin web UI vhost on swag web. null =
-        "ldap.<internalDomain>" when swag dns is on this host, otherwise no
+        server_name for lldap's admin web UI vhost on firn web. null =
+        "ldap.<internalDomain>" when firn dns is on this host, otherwise no
         vhost.
       '';
     };
@@ -179,7 +179,7 @@ in
       default = false;
       description = ''
         Serve the admin UI vhost over TLS with an ACME certificate
-        (services.swag.web.vhosts.<domain>.tls). Recommended: the admin
+        (services.firn.web.vhosts.<domain>.tls). Recommended: the admin
         password is entered there.
       '';
     };
@@ -217,7 +217,7 @@ in
               default = [ ];
               description = ''
                 Groups the user is added to: names from
-                services.swag.directory.groups or lldap's built-ins.
+                services.firn.directory.groups or lldap's built-ins.
                 Additive: memberships added by hand are left alone.
               '';
             };
