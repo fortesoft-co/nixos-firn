@@ -924,6 +924,7 @@ print(f"source {slug}: sync queued")
       ${concatStringsSep " \\\n      " akOptions} \
       --setenv SOURCE_SLUG="${ds.slug}" \
       --setenv MAX_PER_RUN="${toString ds.removeDeletedUsers.maxPerRun}" \
+      --setenv KEEP_USER="${optionalString hasDirectory config.services.firn.directory.adminUsername}" \
       --working-directory /var/lib/authentik \
       -- ${managePy} shell -c 'exec(open("${./directory-prune.py}").read())' \
       2>&1 | ${pkgs.coreutils}/bin/cat

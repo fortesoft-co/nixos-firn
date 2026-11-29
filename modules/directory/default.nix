@@ -20,6 +20,11 @@
 # Passwords: the admin password follows config (reset on every start). A
 # user's initialPasswordFile is applied only when provisioning creates the
 # user; from then on the password is theirs to change.
+#
+# The built-in admin can't be lost: every start of lldap puts it back (same
+# ID, admin rights, password) whatever another admin did to it, and
+# firn-directory-guard notices within minutes and restarts lldap
+# (admin-keep.py, admin-check.py).
 {
   config,
   lib,
@@ -67,6 +72,7 @@ let
     cp ${./provision.py} $out/provision.py
     cp ${./enroll.py} $out/enroll.py
     cp ${./groups.py} $out/groups.py
+    cp ${./admin-check.py} $out/admin-check.py
   '';
   # -E -s: no PYTHON* environment, no user site; unlike -I, keeps the
   # script's directory on sys.path for lldap.py.
@@ -118,6 +124,8 @@ let
     UMask = "0077";
   };
 
+  guardConfig = pkgs.writeText "firn-directory-guard.json" (builtins.toJSON lldapClientConfig);
+
   groupsConfig = pkgs.writeText "firn-directory-groups.json" (
     builtins.toJSON (lldapClientConfig // { groups = attrNames cfg.groups; })
   );
@@ -148,6 +156,18 @@ let
     done
     rm -f ${groupsOut}
   '';
+
+  # Keeping the built-in admin works on lldap's SQLite file (its default).
+  dbFile = builtins.match "sqlite://([^?]*)([?].*)?" (
+    config.services.lldap.settings.database_url or ""
+  );
+  keepAdmin = dbFile != null;
+  adminIdentity = "/var/lib/lldap/firn-admin-identity.json";
+  adminKeep =
+    mode:
+    "${pkgs.python3}/bin/python3 -I ${./admin-keep.py} ${mode} ${
+      escapeShellArgs [ (head dbFile) adminIdentity cfg.adminUsername ]
+    }";
 
   builtinGroups = [
     "lldap_admin"
@@ -214,6 +234,56 @@ in
         "admin-password:${cfg.adminPasswordFile}"
       ]
       ++ optional (cfg.jwtSecretFile != null) "jwt-secret:${cfg.jwtSecretFile}";
+
+      # Before and after each start, as the lldap user. "-": a failed repair
+      # is no reason to keep lldap from trying.
+      systemd.services.lldap.serviceConfig.ExecStartPre = mkIf keepAdmin [ "-${adminKeep "restore"}" ];
+      systemd.services.lldap.serviceConfig.ExecStartPost = mkIf keepAdmin [ "-${adminKeep "record"}" ];
+
+      systemd.services.firn-directory-guard = mkIf keepAdmin {
+        description = "Check the directory's built-in admin";
+        after = [ "firn-directory-provision.service" ];
+        onFailure = [ "firn-directory-repair.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          # A stopped lldap stays stopped; its next start repairs anyway.
+          ExecCondition = "${config.systemd.package}/bin/systemctl is-active --quiet lldap.service";
+          ExecStart = "${python} ${scripts}/admin-check.py ${guardConfig}";
+          LoadCredential = [
+            "admin-password:${cfg.adminPasswordFile}"
+            "admin-identity:${adminIdentity}"
+          ];
+        }
+        // adminUnitHardening
+        // {
+          # systemctl is-active (ExecCondition) asks over a Unix socket.
+          RestrictAddressFamilies = adminUnitHardening.RestrictAddressFamilies ++ [ "AF_UNIX" ];
+        };
+      };
+      systemd.timers.firn-directory-guard = mkIf keepAdmin {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitInactiveSec = "5min";
+        };
+      };
+      # Restarting lldap is the repair. At most twice an hour: if that
+      # doesn't help, more restarts won't either.
+      systemd.services.firn-directory-repair = mkIf keepAdmin {
+        description = "Put the directory's built-in admin back";
+        unitConfig = {
+          StartLimitIntervalSec = "1h";
+          StartLimitBurst = 2;
+        };
+        serviceConfig.Type = "oneshot";
+        path = [ config.systemd.package ];
+        script = ''
+          # Earlier failures don't count against this start.
+          systemctl reset-failed lldap.service firn-directory-provision.service || true
+          systemctl restart lldap.service
+          systemctl restart firn-directory-provision.service
+        '';
+      };
 
       systemd.tmpfiles.rules = [
         "d ${dirOf cfg.groupMembers} 0755 root root -"

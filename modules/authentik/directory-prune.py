@@ -8,7 +8,8 @@
 #   - the search failing stops the run (ldap3 raises), and a search that finds
 #     no user at all is refused: the directory always holds the bind account;
 #   - more removals than MAX_PER_RUN in one run are refused, none applied;
-#   - superusers are never removed, only reported.
+#   - superusers are never removed, only reported, and neither is the
+#     directory's built-in admin, which the directory puts back itself.
 # A refusal fails the unit, so it shows in `systemctl --failed`.
 import os
 
@@ -16,6 +17,7 @@ from authentik.sources.ldap.models import LDAPSource, UserLDAPSourceConnection, 
 
 slug = os.environ["SOURCE_SLUG"]
 limit = int(os.environ["MAX_PER_RUN"])
+kept_name = os.environ.get("KEEP_USER", "")
 
 source = LDAPSource.objects.filter(slug=slug).first()
 if source is None or not source.enabled or not source.sync_users:
@@ -48,8 +50,13 @@ gone = [
     for c in UserLDAPSourceConnection.objects.filter(source=source).select_related("user")
     if c.identifier not in present
 ]
+kept = [c for c in gone if kept_name and c.identifier == kept_name]
+gone = [c for c in gone if c not in kept]
 spared = [c for c in gone if c.user.is_superuser]
 doomed = [c for c in gone if not c.user.is_superuser]
+
+for c in kept:
+    print(f"user {c.user.username}: the directory's admin, gone for now; left in place")
 
 for c in spared:
     print(f"user {c.user.username}: gone from the directory but a superuser; left in place")

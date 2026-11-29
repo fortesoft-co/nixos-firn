@@ -63,6 +63,11 @@ pkgs.testers.runNixOSTest {
           initialPasswordFile = "/run/test-secrets/alice";
         };
         # Removed from the directory during the test.
+        users.second = {
+          email = "second@example.com";
+          groups = [ "lldap_admin" ];
+          initialPasswordFile = "/run/test-secrets/alice";
+        };
         users.bob.email = "bob@example.com";
         users.carol.email = "carol@example.com";
         users.dave.email = "dave@example.com";
@@ -139,8 +144,8 @@ pkgs.testers.runNixOSTest {
         bindings = get(f"/policies/bindings/?target={app['pk']}")["results"]
         assert [b["group_obj"]["name"] for b in bindings] == ["family"], bindings
 
-    def lldap_gql(query, check):
-        login = json.dumps({"username": "admin", "password": "admin-password-1"})
+    def lldap_gql(query, check, user="admin", password="admin-password-1"):
+        login = json.dumps({"username": user, "password": password})
         token = json.loads(machine.succeed(
             f"curl -sf -H 'Content-Type: application/json' -d {shlex.quote(login)}"
             " http://127.0.0.1:17170/auth/simple/login"
@@ -292,6 +297,15 @@ pkgs.testers.runNixOSTest {
         machine.fail("systemctl start authentik-directory-prune.service")
         out = journal("more than the limit of 1 per run; removing none")
         assert in_authentik("carol") and in_authentik("dave"), out
+
+    with subtest("the directory's admin, deleted there, keeps its Authentik side until it is back"):
+        lldap_gql(
+            'mutation { deleteUser(userId: "admin") { ok } }', ".data.deleteUser.ok",
+            "second", "alice-initial-pw",
+        )
+        machine.execute("systemctl start authentik-directory-prune.service")
+        journal("user admin: the directory's admin, gone for now; left in place")
+        assert in_authentik("admin")
 
     with subtest("no secret appears on a command line"):
         machine.fail(

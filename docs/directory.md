@@ -50,6 +50,16 @@ to set its email, display name and groups, e.g. to give it a real address
 map to their admin role. Its password stays `adminPasswordFile`'s, so it
 takes neither password option.
 
+It also can't be lost. lldap won't start without it once another account is
+in `lldap_admin`, so every start first puts it back if someone deleted it,
+demoted it or recreated it: same ID, so apps still know it, and admin rights,
+then the configured password. `firn-directory-guard` checks every 5 minutes
+and restarts lldap when something is off (at most twice an hour). To do it
+yourself, as root: `systemctl start firn-directory-repair`. Groups added by
+hand don't come back; declared ones do. This needs lldap's default SQLite
+database. Don't change `adminUsername` on a directory in use: the new name
+becomes a second admin, and the old one stays.
+
 The admin UI is on `ldap.<internalDomain>` when [dns](dns.md) and
 [web](web.md) are on the host (`dashboard.domain` to choose another name),
 and the admin password is entered there, so turn on `dashboard.tls`.
