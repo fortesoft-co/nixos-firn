@@ -445,8 +445,9 @@ in
             description = ''
               Groups allowed through the gate; members of any of them pass,
               everyone else gets Authentik's "access denied" page. Empty =
-              every user who can log in. The groups must exist in Authentik
-              (e.g. synced from the directory) when the blueprint applies.
+              every user who can log in. Groups declared in
+              services.firn.directory are waited for, until the sync
+              brings them; any other must exist in Authentik.
             '';
           };
         };
@@ -598,9 +599,9 @@ in
                 example = [ "git-users" ];
                 description = ''
                   Groups allowed to use the application; members of any of
-                  them pass. Empty = every user. The groups must exist in
-                  Authentik (e.g. synced from the directory) when the
-                  blueprint applies.
+                  them pass. Empty = every user. Groups declared in
+                  services.firn.directory are waited for, until the sync
+                  brings them; any other must exist in Authentik.
                 '';
               };
             };

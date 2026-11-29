@@ -90,6 +90,26 @@ let
   directoryDeclared = options.services ? firn.directory;
   hasDirectory = directoryDeclared && config.services.firn.directory.enable;
 
+  # Directory groups that apps are limited to. The blueprints bind them by
+  # name and fail whole when one is missing, and a group just declared only
+  # arrives with the next directory sync; authentik-gate-groups applies them
+  # again then, rather than at Authentik's hourly look. (Creating the groups
+  # ahead of the sync doesn't work: the LDAP source won't take over a group
+  # it didn't make.)
+  gateGroups =
+    if ds.enable && hasDirectory then
+      filter (g: config.services.firn.directory.groups ? ${g}) (
+        unique (
+          concatMap (c: c.groups) (attrValues cfg.oidcClients)
+          ++ concatMap (a: a.groups) (attrValues cfg.apps)
+        )
+      )
+    else
+      [ ];
+  gateBlueprints =
+    optional (any (c: c.groups != [ ]) (attrValues cfg.oidcClients)) "firn-oidc-clients.yaml"
+    ++ optional (any (a: a.groups != [ ]) (attrValues cfg.apps)) "firn-proxy-apps.yaml";
+
   # LDAP source for the directory: a blueprint for the source itself (raw
   # YAML for the !Find tags) plus a oneshot that stores the bind password,
   # which must not sit in a store-path blueprint, and queues a first sync.
@@ -625,6 +645,55 @@ let
 
   managePy = "${config.services.authentik.authentikComponents.manage}/bin/manage.py";
 
+  mkGateGroups = ''
+    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect \
+      ${concatStringsSep " \\\n      " akOptions} \
+      --setenv ${escapeShellArg "GATE=${builtins.toJSON { groups = gateGroups; blueprints = gateBlueprints; }}"} \
+      --working-directory /var/lib/authentik \
+      -- ${managePy} shell -c '
+import json
+import os
+import time
+from hashlib import sha512
+from authentik.blueprints.models import BlueprintInstance
+from authentik.blueprints.v1.tasks import apply_blueprint
+from authentik.core.models import Group
+
+gate = json.loads(os.environ["GATE"])
+
+
+def pending():
+    out = []
+    for path in gate["blueprints"]:
+        b = BlueprintInstance.objects.filter(path=path).first()
+        if b is None:
+            out.append((path, None))
+        elif b.status != "successful" or b.last_applied_hash != sha512(b.retrieve().encode()).hexdigest():
+            out.append((path, b))
+    return out
+
+
+left = []
+for i in range(120):
+    have = set(Group.objects.filter(name__in=gate["groups"]).values_list("name", flat=True))
+    left = sorted(set(gate["groups"]) - have)
+    if not left:
+        waiting = pending()
+        if not waiting:
+            break
+        left = [path for path, _ in waiting]
+        # Give a run already queued time to finish before asking again.
+        if i % 5 == 0:
+            for path, b in waiting:
+                if b is not None:
+                    print(f"{path}: applying again, its groups are here", flush=True)
+                    apply_blueprint.send(b.pk)
+    time.sleep(2)
+else:
+    raise SystemExit("still waiting after 240s for: " + ", ".join(left))
+'
+  '';
+
   # Generates the shell script to provision one outpost + token via
   # `systemd-run → manage.py shell`. The oneshot runs as root; `systemd-run`
   # creates a transient unit as the authentik user with the server's
@@ -772,6 +841,8 @@ else:
       -- ${managePy} shell -c '
 import os
 import time
+from hashlib import sha512
+from authentik.blueprints.models import BlueprintInstance
 from authentik.sources.ldap.models import LDAPSource
 from authentik.sources.ldap.tasks import ldap_sync
 
@@ -796,6 +867,16 @@ else:
     print(f"source {slug}: bind password already in sync")
 
 exec(open("${./directory-adopt.py}").read())
+
+# A sync before the worker has applied a changed blueprint would still use
+# the old settings, and the next one is an hour away.
+for _ in range(30):
+    b = BlueprintInstance.objects.filter(path="firn-directory-source.yaml").first()
+    if b and b.status == "successful" and b.last_applied_hash == sha512(b.retrieve().encode()).hexdigest():
+        break
+    time.sleep(2)
+else:
+    print("firn-directory-source.yaml not applied after 60s; syncing with what is there")
 
 ldap_sync.send(str(source.pk))
 print(f"source {slug}: sync queued")
@@ -1417,6 +1498,33 @@ in
           TimeoutStartSec = 300;
         };
         script = mkDirectorySourceSetup;
+      };
+    })
+
+    # ── Directory source: groups apps are limited to ────────────────────────
+    # The sync queued by the setup unit brings them in.
+    (mkIf (gateGroups != [ ]) {
+      systemd.services.authentik-gate-groups = {
+        description = "Apply the apps limited to directory groups once the groups are synced";
+        after = [
+          "authentik-migrate.service"
+          "authentik-worker.service"
+          "authentik-directory-source-setup.service"
+        ];
+        # In the same start job, so a switch can't start this one first.
+        wants = [
+          "authentik-migrate.service"
+          "authentik-worker.service"
+          "authentik-directory-source-setup.service"
+        ];
+        wantedBy = [ "multi-user.target" ];
+        restartTriggers = [ blueprintsDir ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          TimeoutStartSec = 300;
+        };
+        script = mkGateGroups;
       };
     })
 

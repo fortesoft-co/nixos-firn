@@ -90,6 +90,12 @@ pkgs.testers.runNixOSTest {
           clientSecretFile = "/run/test-secrets/app-client";
           redirectUris = [ "http://127.0.0.1:8080/callback" ];
         };
+        # Limited to a group that isn't in Authentik yet on the first boot.
+        oidcClients.family-app = {
+          clientSecretFile = "/run/test-secrets/app-client";
+          redirectUris = [ "http://127.0.0.1:8081/callback" ];
+          groups = [ "family" ];
+        };
       };
     };
 
@@ -125,6 +131,13 @@ pkgs.testers.runNixOSTest {
             " | jq -e '[.results[0].users_obj[].username] | index(\"alice\") != null'",
             timeout=300,
         )
+
+    with subtest("a client limited to a directory group is there after the first boot"):
+        machine.wait_for_unit("authentik-gate-groups.service", timeout=300)
+        machine.wait_for_unit("authentik-provider-secret-setup.service", timeout=300)
+        app = get("/core/applications/family-app/")
+        bindings = get(f"/policies/bindings/?target={app['pk']}")["results"]
+        assert [b["group_obj"]["name"] for b in bindings] == ["family"], bindings
 
     def lldap_gql(query, check):
         login = json.dumps({"username": "admin", "password": "admin-password-1"})
