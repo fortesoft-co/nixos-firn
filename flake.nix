@@ -58,6 +58,7 @@
           docs = import ./tests/docs.nix { inherit pkgs self; };
           authentik-directory = import ./tests/authentik-directory.nix { inherit pkgs self; };
           authentik-oidc = import ./tests/authentik-oidc.nix { inherit pkgs self; };
+          authentik-forward-auth = import ./tests/authentik-forward-auth.nix { inherit pkgs self; };
           authentik-public = import ./tests/authentik-public.nix { inherit pkgs self; };
           authentik-enrollment = import ./tests/authentik-enrollment.nix { inherit pkgs self; };
         };

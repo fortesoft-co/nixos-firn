@@ -604,8 +604,16 @@ let
           internal;
           proxy_pass ${outpostUrl}/outpost.goauthentik.io/auth/nginx;
           proxy_set_header Host $host;
-          proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
-          proxy_set_header X-Forwarded-Host $http_host;
+          # The host only, never the path: the outpost lets paths it takes for
+          # its own through, and resolves them differently from nginx, so a
+          # crafted one would pass for anybody (GHSA-55mc-jpww-xm3p). Its own
+          # paths have their own location and never ask here. $host, the name
+          # nginx chose the vhost by, so a different Host header can't have
+          # another app's rules applied.
+          proxy_set_header X-Original-URL $scheme://$host/;
+          proxy_set_header X-Original-URI "";
+          proxy_set_header X-Forwarded-Uri "";
+          proxy_set_header X-Forwarded-Host $host;
           proxy_set_header X-Forwarded-Proto $scheme;
           proxy_set_header Cookie $http_cookie;
         '';
