@@ -1,5 +1,6 @@
 # The docs keep up with the modules: every option appears, in backticks, in
-# its module's page (docs/<module>.md, docs/state.md for stateDir), and
+# its module's page (docs/<module>.md, docs/state.md for stateDir,
+# docs/tunnel.md for tunnelConfig), and
 # every relative link and #anchor in README.md and docs/ resolves.
 # Evaluation only, no VM.
 { pkgs, self }:
@@ -31,6 +32,11 @@ let
       {
         page = "state.md";
         written = name;
+      }
+    else if module == "tunnelConfig" then
+      {
+        page = "tunnel.md";
+        written = lib.concatStringsSep "." rest;
       }
     else
       {

@@ -3,10 +3,9 @@
 # Serves a wildcard A record so every vhost server_name under the internal
 # zone resolves to this host without per-service DNS records — the standard
 # building block for subdomain-based access to local web services. Non-local
-# queries are forwarded to upstreamServers, so upstream resolution is
-# unchanged. The host's own
-# resolver can optionally be repointed at the local dnsmasq (useAsHostResolver)
-# so the host resolves its own zone.
+# queries are forwarded to upstreamServers. Only local networks may ask. The
+# host keeps its own resolvers and finds its names in /etc/hosts;
+# useAsHostResolver points it at dnsmasq instead.
 #
 # For LAN clients to use this resolver, the network's DHCP DNS must point at
 # this host — that step is environment-specific (router/gateway config) and
@@ -21,6 +20,11 @@
 with lib;
 let
   cfg = config.services.firn.dns;
+
+  # Single names the internal zone doesn't already cover.
+  outsideZone = filter (
+    name: name != cfg.internalDomain && !hasSuffix ".${cfg.internalDomain}" name
+  ) (attrNames cfg.extraRecords);
 in
 {
   imports = [ ./options.nix ];
@@ -33,14 +37,17 @@ in
     (mkIf cfg.enable {
       services.dnsmasq = {
         enable = true;
+        # networking.nameservers stays as the host has it.
+        resolveLocalQueries = false;
         settings = {
           # Hygiene: don't forward bare hostnames or RFC1918 reverse lookups.
           domain-needed = true;
           bogus-priv = true;
 
-          # Only use the explicit `server=` lines below, not /etc/resolv.conf —
-          # avoids a loop when useAsHostResolver repoints the host to 127.0.0.1.
+          # Only the `server=` lines below, not /etc/resolv.conf; and this
+          # host's /etc/hosts is its own (loopback names, see below).
           no-resolv = true;
+          no-hosts = true;
 
           # Every name answered here is local: queries for it are never
           # forwarded, so record types not set here (AAAA, HTTPS, MX, …) get
@@ -48,29 +55,63 @@ in
           # on the LAN would otherwise mix its local A record with the
           # public AAAA and HTTPS records (a CDN's IPv6 addresses, ECH and
           # HTTP/3 hints) and send browsers elsewhere.
-          local = map (name: "/${name}/") ([ cfg.internalDomain ] ++ attrNames cfg.extraRecords);
+          local = map (name: "/${name}/") ([ cfg.internalDomain ] ++ outsideZone);
 
           # Wildcard: *.internalDomain AND internalDomain → address.
-          address =
-            [ "/${cfg.internalDomain}/${cfg.address}" ]
-            ++ (mapAttrsToList (name: ip: "/${name}/${ip}") cfg.extraRecords);
+          address = [ "/${cfg.internalDomain}/${cfg.address}" ];
 
-          # Upstream forwarders for everything outside the internal zone.
-          server = cfg.upstreamServers;
-        };
+          # Single names, exactly.
+          host-record = mapAttrsToList (name: ip: "${name},${ip}") cfg.extraRecords;
+
+          # Upstream, for everything else: the names under a single name
+          # included (`local` would take them too), so a record for
+          # example.com doesn't hide mail.example.com.
+          server = cfg.upstreamServers ++ map (name: "/*.${name}/#") outsideZone;
+        }
+        # systemd-resolved holds 127.0.0.53:53.
+        // optionalAttrs config.services.resolved.enable { bind-dynamic = true; }
+        # Nothing filters who asks: own subnets only.
+        // optionalAttrs (!config.networking.firewall.enable) { local-service = true; };
       };
 
-      # Repoint the host's own resolver at the local dnsmasq so the host
-      # resolves its own internal zone. mkForce wins over a plain
-      # `networking.nameservers = [...]` elsewhere (priority 100).
-      # dnsmasq forwards non-local queries to the original upstreams, so nothing
-      # is lost.
-      networking.nameservers = mkIf cfg.useAsHostResolver (mkForce [ "127.0.0.1" ]);
+      networking = mkMerge [
+        (mkIf cfg.useAsHostResolver { nameservers = mkForce [ "127.0.0.1" ]; })
 
-      networking.firewall = mkIf cfg.openFirewall {
-        allowedUDPPorts = [ 53 ];
-        allowedTCPPorts = [ 53 ];
-      };
+        # This host's own lookups don't depend on dnsmasq. Not before
+        # localhost and the host's name, which stay the canonical ones.
+        (mkIf (!cfg.useAsHostResolver) {
+          hosts = mapAttrs (_: names: mkAfter names) (
+            groupBy (name: cfg.extraRecords.${name}) (attrNames cfg.extraRecords)
+          );
+        })
+
+        (mkIf cfg.openFirewall {
+          firewall =
+            if config.networking.nftables.enable then
+              {
+                extraInputRules = concatMapStrings (
+                  net: "${if hasInfix ":" net then "ip6" else "ip"} saddr ${net} meta l4proto { tcp, udp } th dport 53 accept\n"
+                ) cfg.allowedNetworks;
+              }
+            else
+              {
+                extraCommands = concatMapStrings (
+                  net:
+                  concatMapStrings (
+                    proto:
+                    "${if hasInfix ":" net then "ip6tables" else "iptables"} -A nixos-fw -p ${proto} -s ${net} --dport 53 -j nixos-fw-accept\n"
+                  ) [ "tcp" "udp" ]
+                ) (filter (net: !hasInfix ":" net || config.networking.enableIPv6) cfg.allowedNetworks);
+              };
+        })
+      ];
+
+      assertions = [
+        {
+          assertion = cfg.upstreamServers != [ ];
+          message = "services.firn.dns has no upstream DNS servers to forward to. Set networking.nameservers (this host's own DNS servers), or services.firn.dns.upstreamServers.";
+        }
+      ];
     })
   ];
 }

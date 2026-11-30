@@ -1,7 +1,8 @@
 # Local web — shared nginx backbone + the subdomain port + vhost registry.
 #
-# Public vhosts (public = true) also get a local record from firn dns and an
-# ingress entry on the host's Cloudflare tunnel, into nginx over HTTPS;
+# Every vhost's name gets a local record from firn dns. Public vhosts
+# (public = true) also get an ingress entry on the host's Cloudflare tunnel,
+# into nginx over HTTPS;
 # realIp takes the client address from the tunnel's header, believed from
 # loopback only.
 #
@@ -37,13 +38,16 @@ let
   haveTlsVhosts = tlsVhosts != { };
   certName = name: builtins.replaceStrings [ "." ] [ "-" ] name;
 
-  # Public vhosts: answered locally by firn dns (split horizon) and added to
-  # the Cloudflare tunnel's ingress when this host runs one. The other
+  # Public vhosts: added to the Cloudflare tunnel's ingress when this host
+  # runs one. The other
   # modules are optional: their options are only defined when they're
   # imported, hence the guards (on options, never config, so no recursion).
   publicVhosts = filterAttrs (_: v: v.public) cfg.vhosts;
   dnsDeclared = options.services ? firn.dns;
-  hasDns = dnsDeclared && config.services.firn.dns.enable;
+  # Vhosts whose name can be a DNS record: not "_", a wildcard, an address.
+  namedVhosts = filterAttrs (
+    name: _: builtins.match "([A-Za-z0-9_-]+\\.)+[A-Za-z][A-Za-z0-9-]*" name != null
+  ) cfg.vhosts;
   hasTunnel = options.services ? cloudflared && config.services.cloudflared.enable;
   # nixos-cloudflared names the tunnel; without it, the host's name.
   tunnelName =
@@ -80,7 +84,10 @@ let
 
 in
 {
-  imports = [ ./options.nix ];
+  imports = [
+    ./options.nix
+    ../tunnel
+  ];
 
   config = mkIf cfg.enable (mkMerge [
     {
@@ -164,12 +171,15 @@ in
       networking.firewall.allowedTCPPorts = [ 443 ];
     })
 
-    # Public vhosts: the local answer and the tunnel's way in.
-    (optionalAttrs dnsDeclared (mkIf (hasDns && publicVhosts != { }) {
+    # Every vhost: the local answer, so a name is the same on the LAN
+    # whether it's public or not. Set with dns off too: the list to give
+    # another DNS server.
+    (optionalAttrs dnsDeclared {
       services.firn.dns.extraRecords = mapAttrs (
         _: _: mkDefault config.services.firn.dns.address
-      ) publicVhosts;
-    }))
+      ) namedVhosts;
+    })
+    # Public vhosts: the tunnel's way in.
     (mkIf (hasTunnel && publicVhosts != { }) {
       # Into nginx over HTTPS, with the vhost's name for SNI and the
       # certificate check, so the tunnel takes the same path as the LAN.
@@ -196,7 +206,7 @@ in
         }
         {
           assertion = !haveTlsVhosts || cfg.acme.dnsCredentials != { };
-          message = "services.firn.web.vhosts.*.tls requires services.firn.web.acme.dnsCredentials (runtime files holding the DNS API credentials the cert's zone needs — for Cloudflare, CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL or a scoped CLOUDFLARE_DNS_API_TOKEN).";
+          message = "services.firn.web.vhosts.*.tls requires DNS credentials for the certificates: services.firn.tunnelConfig.cloudflare.dnsTokenFile, or services.firn.web.acme for another DNS provider.";
         }
       ];
     }

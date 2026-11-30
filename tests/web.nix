@@ -47,6 +47,8 @@ pkgs.testers.runNixOSTest {
         defaults.email = "admin@example.com";
       };
 
+      services.firn.tunnelConfig.cloudflare.dnsTokenFile = "/run/dns-token";
+
       services.firn.dns = {
         enable = true;
         domain = "example.com";
@@ -56,7 +58,6 @@ pkgs.testers.runNixOSTest {
 
       services.firn.web = {
         enable = true;
-        acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = "/run/dns-token";
         vhosts."app.example.com" = {
           port = 8000;
           public = true;

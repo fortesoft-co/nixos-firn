@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   ...
 }:
@@ -49,8 +50,9 @@ in
               acme units read each file through systemd credentials
               (<VAR>_FILE) at issuance and renewal. For cloudflare: a scoped API token
               maps to CLOUDFLARE_DNS_API_TOKEN, the global key to
-              CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL. Empty = no TLS vhost
-              may be declared on this host.
+              CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL. Filled in by
+              services.firn.tunnelConfig when that has the provider's DNS
+              token. Empty = no TLS vhost may be declared on this host.
             '';
           };
         };
@@ -65,7 +67,8 @@ in
         options = {
           header = mkOption {
             type = types.nullOr types.str;
-            default = "CF-Connecting-IP";
+            default = config.services.firn.tunnelConfig.clientAddressHeader;
+            defaultText = literalMD "the header of `services.firn.tunnelConfig.provider`, `CF-Connecting-IP` for Cloudflare";
             description = ''
               Request header holding the client's address, set by the tunnel
               or proxy in front of nginx. Cloudflare's tunnel sets
@@ -205,14 +208,12 @@ in
               type = types.bool;
               default = false;
               description = ''
-                Reachable from the internet under the same name (split
-                horizon). Implies `tls`. With firn dns on this host, the name
-                is answered locally with this host, so LAN clients come
-                straight here; with a Cloudflare tunnel on this host
-                (services.cloudflared), the tunnel gets an ingress entry for
-                it, pointed at nginx over HTTPS, and nixos-cloudflared adds
-                the public DNS record. Without a tunnel, exposing it is up to
-                you (a warning says so). Put a login in front of anything
+                Reachable from the internet too, under the same name. Implies
+                `tls`. With a Cloudflare tunnel on this host
+                (services.firn.tunnelConfig), the tunnel gets an ingress
+                entry for it, pointed at nginx over HTTPS, and
+                nixos-cloudflared adds the public DNS record. Without a
+                tunnel, exposing it is up to you (a warning says so). Put a login in front of anything
                 that doesn't have one (services.firn.authentik.apps).
               '';
             };
@@ -242,8 +243,9 @@ in
         cloudflared's ingress map. Service modules register their web UI here
         (one entry: backend host + port) and this module emits the nginx
         virtualHost (listen on 80, proxyPass, recommended proxy settings) and
-        opens the firewall. Requires the host to run firn dns for the
-        server_name to resolve on the LAN. Set basicAuthFile for a vhost that
+        opens the firewall. With firn dns on this host, the name is answered
+        with this host on the LAN, whether it's under the internal zone or
+        not, public or not. Set basicAuthFile for a vhost that
         must be password-gated (e.g. a public-domain vhost fronting cloudflared).
         Use scheme/extraLocations/extraConfig for backends that need more than a
         plain HTTP root proxy (HTTPS upstreams, static assets, websockets).

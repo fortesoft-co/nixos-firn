@@ -98,13 +98,19 @@ in
     enable = true;
     domain = "example.com";
     address = "192.168.1.10";
-    upstreamServers = [ "192.168.1.1" "9.9.9.9" ];
+  };
+  networking.nameservers = [ "192.168.1.1" "9.9.9.9" ];
+
+  # Certificates, and the tunnel for auth.example.com.
+  services.firn.tunnelConfig.cloudflare = {
+    dnsTokenFile = secret "cloudflare-token";
+    tunnel = {
+      accountIdFile = secret "cloudflare-account-id";
+      apiTokenFile = secret "cloudflare-token";
+    };
   };
 
-  services.firn.web = {
-    enable = true;
-    acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = secret "cloudflare-token";
-  };
+  services.firn.web.enable = true;
 
   # The people. Groups: who may use what.
   services.firn.directory = {
@@ -157,13 +163,6 @@ in
       enable = true;
       tokenKeyFile = secret "authentik-proxy-token";
     };
-  };
-
-  # The tunnel for auth.example.com.
-  services.cloudflared-tunnel = {
-    enable = true;
-    accountIdFile = secret "cloudflare-account-id";
-    apiTokenFile = secret "cloudflare-token";
   };
 }
 ```

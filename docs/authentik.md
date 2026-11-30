@@ -225,18 +225,17 @@ A public login takes Cloudflare credentials for the tunnel and a public
 name. Your domain's DNS has to be on Cloudflare.
 
 ```nix
-services.cloudflared-tunnel = {
-  enable = true;
+services.firn.tunnelConfig.cloudflare.tunnel = {
   accountIdFile = "/run/secrets/cloudflare-account-id";
-  apiTokenFile = "/run/secrets/cloudflare-api-token";
+  apiTokenFile = "/run/secrets/cloudflare-tunnel";
 };
 
 services.firn.authentik.dashboard.publicDomain = "auth.example.com";
 ```
 
 The token needs *Account › Cloudflare Tunnel › Edit*, *Zone › DNS › Edit*
-and *Zone › Zone › Read*. It can be the one you gave [web](web.md) for
-certificates, or a separate one.
+and *Zone › Zone › Read*. It can be the one for certificates, or a separate
+one: see [tunnel](tunnel.md).
 
 On the next deploy, with no dashboard visits:
 

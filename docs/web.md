@@ -12,12 +12,13 @@ locations) without replacing it.
 ```nix
 services.firn.web = {
   enable = true;
-  acme.dnsCredentials.CLOUDFLARE_DNS_API_TOKEN = "/run/secrets/cloudflare-dns-token";
   vhosts."wiki.lan.example.com" = {
     port = 8080;
     tls = true;
   };
 };
+
+services.firn.tunnelConfig.cloudflare.dnsTokenFile = "/run/secrets/cloudflare-dns";
 
 security.acme = {
   acceptTerms = true;
@@ -33,14 +34,13 @@ reachable from the internet and LAN-only names work. nginx terminates TLS
 on 443 and redirects 80 to it; the backend keeps receiving plain HTTP with
 `X-Forwarded-Proto: https`.
 
-`acme.dnsCredentials` maps the environment variables your lego DNS provider
-expects to runtime files. Each reaches the ACME units as a systemd
-credential (`<VAR>_FILE`), never the Nix store. For Cloudflare, a token
-with *Zone › DNS › Edit* is enough:
+The token comes from [tunnelConfig](tunnel.md). For another DNS provider,
+set `acme` yourself: `acme.dnsCredentials` maps the environment variables
+your lego provider expects to runtime files. Each reaches the ACME units as
+a systemd credential (`<VAR>_FILE`), never the Nix store.
 
 | Provider | `dnsProvider` | `dnsCredentials` |
 |---|---|---|
-| Cloudflare, scoped token | `"cloudflare"` (default) | `CLOUDFLARE_DNS_API_TOKEN` |
 | Cloudflare, global key | `"cloudflare"` | `CLOUDFLARE_API_KEY`, `CLOUDFLARE_EMAIL` |
 | Anything else | [lego's provider id](https://go-acme.github.io/lego/dns/) | the variables its page lists |
 
@@ -58,13 +58,12 @@ services.firn.web.vhosts."wiki.example.com" = {
 };
 ```
 
-- **The LAN takes the short way.** With [dns](dns.md) on the host, the
-  name is answered locally with this host (and only here: see
+- **The LAN takes the short way.** With [dns](dns.md) on the host, every
+  vhost's name, public or not, is answered locally with this host (see
   [local answers](dns.md#local-answers-for-other-names)), so LAN clients
   come straight to nginx.
 - **The tunnel comes in through nginx.** With a Cloudflare tunnel on the
-  host (`services.cloudflared`, set up by
-  [nixos-cloudflared](https://github.com/fortesoft-co/nixos-cloudflared)),
+  host ([tunnelConfig](tunnel.md)),
   the name is added to its ingress, pointed at nginx over HTTPS, and the
   public DNS record follows. Both paths get the same certificate, headers
   and login gate. Without a tunnel, nothing is exposed: a warning says so,
@@ -129,15 +128,15 @@ web knows no app. Glue for a specific app goes in that app's module.
 | `openFirewall` | `true` | Open 80, and 443 when any vhost has TLS. |
 | `acme` | `{ }` | DNS-01 settings for TLS vhosts. |
 | `acme.dnsProvider` | `"cloudflare"` | lego DNS provider id. |
-| `acme.dnsCredentials` | `{ }` | Env var → runtime file with the credential. |
+| `acme.dnsCredentials` | from [tunnelConfig](tunnel.md) | Env var → runtime file with the credential. |
 | `realIp` | `{ }` | Where nginx learns the client's address behind a tunnel. |
-| `realIp.header` | `"CF-Connecting-IP"` | Header with the client's address; `null` turns it off. |
+| `realIp.header` | the [provider](tunnel.md)'s, `CF-Connecting-IP` | Header with the client's address; `null` turns it off. |
 | `realIp.trustedProxies` | `[ "127.0.0.1" "::1" ]` | Where the header is believed from. |
 | `vhosts` | `{ }` | Virtual hosts, keyed by server name. |
 | `vhosts.<name>.host` | `"127.0.0.1"` | Backend host. |
 | `vhosts.<name>.port` | required | Backend port. |
 | `vhosts.<name>.scheme` | `"http"` | `"https"` for an HTTPS backend (not verified). |
-| `vhosts.<name>.public` | `false` | Same name from the internet: local record, tunnel ingress. |
+| `vhosts.<name>.public` | `false` | Same name from the internet, through the tunnel. |
 | `vhosts.<name>.tls` | `public` | ACME certificate, 443, and a redirect from 80. |
 | `vhosts.<name>.proxyWebsockets` | `false` | WebSocket upgrades on `/`. |
 | `vhosts.<name>.proxyHostHeader` | `null` | Host header sent to the backend instead of the request's. |

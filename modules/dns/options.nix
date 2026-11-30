@@ -1,8 +1,15 @@
 {
+  config,
   lib,
   ...
 }:
 with lib;
+let
+  cfg = config.services.firn.dns;
+  # "9.9.9.9#dns.quad9.net" (systemd-resolved's form) → the address.
+  address = s: head (splitString "#" s);
+  isSelf = a: hasPrefix "127." a || a == "::1" || a == cfg.address;
+in
 {
   options.services.firn.dns = {
     enable = mkEnableOption "local DNS server (dnsmasq) with a split-horizon zone";
@@ -57,13 +64,15 @@ with lib;
     };
 
     upstreamServers = mkOption {
-      type = types.nonEmptyListOf types.str;
+      type = types.listOf types.str;
+      default = filter (a: !isSelf a) (map address config.networking.nameservers);
+      defaultText = literalMD "`networking.nameservers`, without this host itself";
       example = [ "192.168.1.1" "9.9.9.9" ];
       description = ''
-        Resolvers dnsmasq forwards everything outside the internal zone to,
-        typically the gateway and/or a public resolver. dnsmasq ignores
-        /etc/resolv.conf (no-resolv), so without these nothing outside the
-        internal zone resolves.
+        Resolvers dnsmasq forwards everything else to: the ones this host
+        uses, by default. They have to be known from config: a host that
+        takes its DNS servers over DHCP is told to ask itself once the
+        network hands out this host, so an empty list is refused.
       '';
     };
 
@@ -77,25 +86,24 @@ with lib;
         }
       '';
       description = ''
-        Extra A records, mapping a fully-qualified name → IPv4. Use full names
-        (including the internal zone) — they are emitted as dnsmasq
-        `address=/name/ip` entries. Useful for naming other hosts on the LAN
-        that don't run a DNS server themselves, or for keeping a public name
-        on the LAN. Like the internal zone, each name (and its subdomains) is
-        answered only here: its other record types (AAAA, HTTPS, …) come back
-        empty rather than from public DNS.
+        Extra A records, mapping a fully-qualified name → IPv4. Useful for
+        naming other hosts on the LAN. Every vhost of firn web is added
+        here, with `address`. Each name, exactly, is answered only here:
+        its other record types (AAAA, HTTPS, …) come back empty rather than
+        from public DNS. Names under it are resolved as usual. Readable
+        with dns off too, as the records to give another DNS server.
       '';
     };
 
     useAsHostResolver = mkOption {
       type = types.bool;
-      default = true;
+      default = false;
       description = ''
-        Repoint this host's own resolver to 127.0.0.1 (the local dnsmasq) so
-        the host resolves its own internal zone (e.g. "hermes.lan.example.com"
-        from the host itself). dnsmasq forwards non-local queries to
-        upstreamServers, so upstream resolution is preserved. Uses mkForce to
-        override any other `networking.nameservers` assignment.
+        Point this host's own resolver at dnsmasq (127.0.0.1, with mkForce),
+        so it resolves anything under the internal zone; if dnsmasq is down,
+        the host resolves nothing. Needs upstreamServers. Off, the host
+        keeps its own DNS servers and finds its services' names, and
+        extraRecords, in /etc/hosts.
       '';
     };
 
@@ -103,8 +111,28 @@ with lib;
       type = types.bool;
       default = true;
       description = ''
-        Open the firewall for DNS (53 tcp+udp) so LAN clients can query this
-        dnsmasq. Defaults to true — the module owns the DNS port.
+        Open the firewall for DNS (53 tcp+udp) to allowedNetworks. Off, who
+        reaches it is up to your own rules. With no firewall on the host,
+        dnsmasq answers only clients on its own subnets.
+      '';
+    };
+
+    allowedNetworks = mkOption {
+      type = types.listOf types.str;
+      default = [
+        "10.0.0.0/8"
+        "172.16.0.0/12"
+        "192.168.0.0/16"
+        "169.254.0.0/16"
+        "100.64.0.0/10"
+        "fc00::/7"
+        "fe80::/10"
+      ];
+      description = ''
+        Networks that may query this host: private ranges, and the one VPNs
+        such as Tailscale use. A resolver open to the internet gets used for
+        attacks on others. Add your LAN's prefix if it uses public
+        addresses.
       '';
     };
   };

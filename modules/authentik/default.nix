@@ -296,10 +296,13 @@ let
 
   # The public login vhost: the admin vhost made public on firn web (TLS,
   # local record, tunnel ingress, client address from the tunnel's header),
-  # with the admin interface refused to tunnel requests (cloudflared sets
-  # CF-Connecting-IP and Cloudflare overwrites any client-supplied one; LAN
-  # requests never carry it).
+  # with the admin interface refused to tunnel requests (the tunnel's
+  # provider sets its client address header and overwrites any
+  # client-supplied one; LAN requests never carry it).
   publicDomain = cfg.dashboard.publicDomain;
+  tunnelHeader = toLower (
+    replaceStrings [ "-" ] [ "_" ] config.services.firn.tunnelConfig.clientAddressHeader
+  );
   publicVhost = adminVhost // {
     public = true;
     extraLocations = adminVhost.extraLocations // {
@@ -307,7 +310,7 @@ let
         proxyPass = "http://127.0.0.1:9000";
         recommendedProxySettings = true;
         extraConfig = ''
-          if ($http_cf_connecting_ip) {
+          if ($http_${tunnelHeader}) {
             return 403;
           }
         '';
@@ -1169,6 +1172,7 @@ in
   imports = [
     ./options.nix
     ../../lib/state-option.nix
+    ../tunnel
   ];
 
   config = mkIf cfg.enable (mkMerge [
