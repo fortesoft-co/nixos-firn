@@ -545,6 +545,13 @@ in
       '';
     };
 
+    generatedBlueprints = mkOption {
+      type = types.attrsOf types.package;
+      default = { };
+      internal = true;
+      description = "Blueprints made from other options, keyed by file name.";
+    };
+
     # ── OIDC client registry → auto-generated blueprint ─────────────────────
     url = mkOption {
       type = types.nullOr types.str;

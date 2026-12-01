@@ -134,17 +134,27 @@ let
   findLdapMapping =
     m: "!Find [authentik_sources_ldap.ldapsourcepropertymapping, [managed, goauthentik.io/sources/ldap/${m}]]";
   q = builtins.toJSON;
-  directorySourceBlueprint = pkgs.writeText "firn-directory-source.yaml" (
-    concatStringsSep "\n" (
-      [
-        "version: 1"
-        "metadata:"
-        "  name: firn-directory-source"
-        "  labels:"
-        "    blueprints.goauthentik.io/instantiate: \"true\""
-        "entries:"
-      ]
-      ++ optionals (ds.idAttribute != null) (
+
+  # A blueprint Authentik applies on its own. Raw YAML entries, because the
+  # !Find and !KeyOf tags can't be produced by the Nix→YAML generator.
+  mkBlueprint =
+    name: entries:
+    pkgs.writeText "${name}.yaml" (
+      concatLines (
+        [
+          "version: 1"
+          "metadata:"
+          "  name: ${name}"
+          "  labels:"
+          "    blueprints.goauthentik.io/instantiate: \"true\""
+          "entries:"
+        ]
+        ++ entries
+      )
+    );
+
+  directorySourceBlueprint = mkBlueprint "firn-directory-source" (
+      optionals (ds.idAttribute != null) (
         [
           # Stores the directory account's permanent ID as the user's "upn"
           # attribute, which OIDC clients send as sub (sub_mode user_upn).
@@ -202,9 +212,7 @@ let
       ++ [
         "      group_property_mappings:"
         "        - ${findLdapMapping "openldap-cn"}"
-        ""
       ]
-    )
   );
 
   # The local subdomain server_name for the admin UI vhost: "auth" under the
@@ -351,16 +359,8 @@ let
     "        name: ${builtins.toJSON name}"
     "      required: true"
   ];
-  mfaBlueprintYaml = concatStringsSep "\n" (
-    [
-      "version: 1"
-      "metadata:"
-      "  name: firn-mfa"
-      "  labels:"
-      "    blueprints.goauthentik.io/instantiate: \"true\""
-      "entries:"
-    ]
-    ++ metaApply "Default - Authentication flow"
+  mfaBlueprint = mkBlueprint "firn-mfa" (
+    metaApply "Default - Authentication flow"
     ++ concatMap (m: metaApply (elemAt mfaSetupStage.${m} 2)) mfa.methods
     ++ optionals mfa.recoveryCodes (metaApply "Default - Static MFA setup flow")
     ++ [
@@ -374,7 +374,6 @@ let
       "      configuration_stages:"
     ]
     ++ map (m: "        - !Find [${elemAt mfaSetupStage.${m} 0}, [name, ${elemAt mfaSetupStage.${m} 1}]]") mfa.methods
-    ++ [ "" ]
   );
 
   # Enrollment: a flow whose accounts are created in the directory, not in
@@ -509,16 +508,8 @@ let
     "    attrs:"
     "      negate: ${boolToString negate}"
   ];
-  enrollmentBlueprintYaml = concatStringsSep "\n" (
-    [
-      "version: 1"
-      "metadata:"
-      "  name: firn-enrollment"
-      "  labels:"
-      "    blueprints.goauthentik.io/instantiate: \"true\""
-      "entries:"
-    ]
-    ++ metaApply "Default - Authentication flow"
+  enrollmentBlueprint = mkBlueprint "firn-enrollment" (
+    metaApply "Default - Authentication flow"
     ++ expressionPolicy "check" "firn-enrollment-check" enrollCheckExpression
     ++ expressionPolicy "create-failed" "firn-enrollment-create" enrollCreateExpression
     ++ expressionPolicy "invited" "firn-enrollment-invited" ''
@@ -609,7 +600,6 @@ let
       # come along, or the stage looks like it has no way to identify.
       "      user_fields: [email, username]"
       "      enrollment_flow: ${if en.signup then "!KeyOf flow" else "null"}"
-      ""
     ]
   );
 
@@ -994,14 +984,8 @@ print(f"source {slug}: sync queued")
   # Uses raw YAML (pkgs.writeText) instead of settingsFormat because !KeyOf
   # tags (cross-entry PK references) can't be produced by the Nix→YAML generator.
   hasProxyApps = cfg.apps != { } && cfg.outposts.proxy.enable;
-  proxyAppsBlueprintYaml = concatStringsSep "\n" (
+  proxyAppsBlueprint = mkBlueprint "firn-proxy-apps" (
     [
-      "version: 1"
-      "metadata:"
-      "  name: firn-proxy-apps"
-      "  labels:"
-      "    blueprints.goauthentik.io/instantiate: \"true\""
-      "entries:"
       # Reference existing system flows (find by slug, don't change)
       "  - model: authentik_flows.flow"
       "    id: auth-flow"
@@ -1069,14 +1053,8 @@ print(f"source {slug}: sync queued")
   # create and authentik-provider-secret-setup replaces it from the file.
   findScope = scope:
     "!Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-${scope}]]";
-  oidcClientsBlueprintYaml = concatStringsSep "\n" (
+  oidcClientsBlueprint = mkBlueprint "firn-oidc-clients" (
     [
-      "version: 1"
-      "metadata:"
-      "  name: firn-oidc-clients"
-      "  labels:"
-      "    blueprints.goauthentik.io/instantiate: \"true\""
-      "entries:"
       "  - model: authentik_flows.flow"
       "    id: auth-flow"
       "    identifiers:"
@@ -1142,14 +1120,7 @@ print(f"source {slug}: sync queued")
       ]) c.groups)
       ) cfg.oidcClients
     )
-    ++ [ "" ]
   );
-
-  proxyAppsBlueprint = pkgs.runCommand "proxy-apps-blueprint" { }
-    ''
-      mkdir $out
-      cp ${pkgs.writeText "proxy-apps.yaml" proxyAppsBlueprintYaml} $out/proxy-apps.yaml
-    '';
 
   # Custom blueprints + the system blueprints assembled into one blueprints_dir.
   # Uses cp (not symlinkJoin) because authentik's retrieve_file resolves symlinks
@@ -1166,16 +1137,8 @@ print(f"source {slug}: sync queued")
         then "cp ${settingsFormat.generate "blueprint-${name}.yaml" v} $out/blueprint-${name}.yaml"
         else "cp ${v} $out/$(basename ${v})"
       ) cfg.blueprints)}
-      # Auto-generated proxy-apps blueprint
-      ${optionalString hasProxyApps "cp ${proxyAppsBlueprint}/proxy-apps.yaml $out/firn-proxy-apps.yaml"}
-      # MFA on the default login flow
-      ${optionalString mfa.enforce "cp ${pkgs.writeText "firn-mfa.yaml" mfaBlueprintYaml} $out/firn-mfa.yaml"}
-      # OIDC client registry
-      ${optionalString hasOidcClients "cp ${pkgs.writeText "firn-oidc-clients.yaml" oidcClientsBlueprintYaml} $out/firn-oidc-clients.yaml"}
-      # Directory LDAP source
-      ${optionalString ds.enable "cp ${directorySourceBlueprint} $out/firn-directory-source.yaml"}
-      # Enrollment flow and the login gate
-      ${optionalString en.enable "cp ${pkgs.writeText "firn-enrollment.yaml" enrollmentBlueprintYaml} $out/firn-enrollment.yaml"}
+      # Blueprints made from other options
+      ${concatStringsSep "\n" (mapAttrsToList (name: file: "cp ${file} $out/${name}") cfg.generatedBlueprints)}
     '';
 in
 {
@@ -1236,6 +1199,16 @@ in
       );
     })
 
+    {
+      services.firn.authentik.generatedBlueprints = mkMerge [
+        (mkIf hasProxyApps { "firn-proxy-apps.yaml" = proxyAppsBlueprint; })
+        (mkIf mfa.enforce { "firn-mfa.yaml" = mfaBlueprint; })
+        (mkIf hasOidcClients { "firn-oidc-clients.yaml" = oidcClientsBlueprint; })
+        (mkIf ds.enable { "firn-directory-source.yaml" = directorySourceBlueprint; })
+        (mkIf en.enable { "firn-enrollment.yaml" = enrollmentBlueprint; })
+      ];
+    }
+
     # ── Upstream surface ────────────────────────────────────────────────────
     {
       services.authentik = {
@@ -1248,7 +1221,7 @@ in
         settings = mkMerge [
           cfg.settings
           { email = cfg.email; }
-          (mkIf (cfg.blueprints != { } || hasProxyApps || hasOidcClients || mfa.enforce || ds.enable || en.enable) { blueprints_dir = "${blueprintsDir}"; })
+          (mkIf (cfg.blueprints != { } || cfg.generatedBlueprints != { }) { blueprints_dir = "${blueprintsDir}"; })
         ];
 
         # When there are server secrets, use the assembled env file; otherwise
