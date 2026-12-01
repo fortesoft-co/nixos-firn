@@ -14,8 +14,7 @@ let
   inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
   inherit (import ./common.nix { inherit config lib options pkgs; })
     mkBlueprint
-    akOptions
-    managePy
+    akRun
     ;
 
   # OAuth2 provider client secrets (providerSecrets): name → runtime file. The
@@ -32,49 +31,13 @@ let
 
   hasOidcClients = cfg.oidcClients != { };
 
-  # Generates the shell script to overwrite one OAuth2 provider's
-  # client_secret with the declared value (`manage.py shell` in a transient
-  # unit as the authentik user). The provider row itself comes from a
-  # blueprint (or the UI) — this poll-waits for it to appear (worker applies
-  # blueprints asynchronously after boot), then overwrites the secret if it
-  # differs. client_secret is a plain CharField in authentik (no hashing /
-  # column encryption), so the ORM write is authoritative. Idempotent + safe
-  # to re-run on every boot.
-  mkProviderSecretSetup = name: secretPath: ''
-    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect \
-      ${concatStringsSep " \\\n      " akOptions} \
-      --setenv PROVIDER_NAME="${name}" \
-      --property LoadCredential=secret:${secretPath} \
-      --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c '
-import os
-import time
-from authentik.providers.oauth2.models import OAuth2Provider
-
-name = os.environ["PROVIDER_NAME"]
-secret = open(os.environ["CREDENTIALS_DIRECTORY"] + "/secret").read().rstrip("\n")
-
-provider = None
-for _ in range(90):
-    try:
-        provider = OAuth2Provider.objects.get(name=name)
-        break
-    except OAuth2Provider.DoesNotExist:
-        time.sleep(2)
-
-if provider is None:
-    raise SystemExit(
-        f"OAuth2Provider {name!r} did not exist after 180s (blueprint not applied?)"
-    )
-
-if provider.client_secret == secret:
-    print(f"provider {name}: client_secret already in sync")
-else:
-    provider.client_secret = secret
-    provider.save(update_fields=["client_secret"])
-    print(f"provider {name}: client_secret overwritten")
-'
-  '';
+  providerSecretSetup =
+    name: secretFile:
+    akRun {
+      script = ./provider-secret-setup.py;
+      inherit secretFile;
+      environment.PROVIDER_NAME = name;
+    };
 
   # Auto-generated blueprint for the OIDC client registry: a confidential
   # OAuth2Provider (authorization code + refresh token grants) + Application
@@ -266,12 +229,7 @@ in
           TimeoutStartSec = 300;
         };
         path = [ pkgs.coreutils ];
-        script = concatStringsSep "\n" (
-          # The option value is the runtime path of the raw secret; a path to
-          # ciphertext would make systemd-run reject the multi-line env
-          # assignment ("Cannot assign environment variable PROVIDER_SECRET=...").
-          mapAttrsToList mkProviderSecretSetup effectiveProviderSecrets
-        );
+        script = concatStrings (mapAttrsToList providerSecretSetup effectiveProviderSecrets);
       };
     })
   ]);

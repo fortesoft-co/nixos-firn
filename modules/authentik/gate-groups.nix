@@ -11,8 +11,7 @@ let
   cfg = config.services.firn.authentik;
   inherit (import ./common.nix { inherit config lib options pkgs; })
     hasDirectory
-    akOptions
-    managePy
+    akRun
     ;
 
   ds = cfg.directorySource;
@@ -41,55 +40,6 @@ let
   gateBlueprints =
     optional (any (c: c.groups != [ ]) (attrValues cfg.oidcClients)) "firn-oidc-clients.yaml"
     ++ optional (any (a: a.groups != [ ]) (attrValues cfg.apps)) "firn-proxy-apps.yaml";
-
-  mkGateGroups = ''
-    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect \
-      ${concatStringsSep " \\\n      " akOptions} \
-      --setenv ${escapeShellArg "GATE=${builtins.toJSON { groups = gateGroups; blueprints = gateBlueprints; }}"} \
-      --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c '
-import json
-import os
-import time
-from hashlib import sha512
-from authentik.blueprints.models import BlueprintInstance
-from authentik.blueprints.v1.tasks import apply_blueprint
-from authentik.core.models import Group
-
-gate = json.loads(os.environ["GATE"])
-
-
-def pending():
-    out = []
-    for path in gate["blueprints"]:
-        b = BlueprintInstance.objects.filter(path=path).first()
-        if b is None:
-            out.append((path, None))
-        elif b.status != "successful" or b.last_applied_hash != sha512(b.retrieve().encode()).hexdigest():
-            out.append((path, b))
-    return out
-
-
-left = []
-for i in range(120):
-    have = set(Group.objects.filter(name__in=gate["groups"]).values_list("name", flat=True))
-    left = sorted(set(gate["groups"]) - have)
-    if not left:
-        waiting = pending()
-        if not waiting:
-            break
-        left = [path for path, _ in waiting]
-        # Give a run already queued time to finish before asking again.
-        if i % 5 == 0:
-            for path, b in waiting:
-                if b is not None:
-                    print(f"{path}: applying again, its groups are here", flush=True)
-                    apply_blueprint.send(b.pk)
-    time.sleep(2)
-else:
-    raise SystemExit("still waiting after 240s for: " + ", ".join(left))
-'
-  '';
 in
 {
   config = mkIf cfg.enable (mkMerge [
@@ -115,7 +65,13 @@ in
           RemainAfterExit = true;
           TimeoutStartSec = 300;
         };
-        script = mkGateGroups;
+        script = akRun {
+          script = ./gate-groups.py;
+          environment.GATE = builtins.toJSON {
+            groups = gateGroups;
+            blueprints = gateBlueprints;
+          };
+        };
       };
     })
   ]);

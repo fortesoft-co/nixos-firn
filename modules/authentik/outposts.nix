@@ -15,58 +15,23 @@ let
     outpostTokens
     outpostEnvFile
     effectiveDomain
-    akOptions
-    managePy
+    akRun
     ;
 
   hasOutpostTokens = outpostTokens != { };
 
-  # Generates the shell script to provision one outpost + token via
-  # `systemd-run → manage.py shell`. The oneshot runs as root; `systemd-run`
-  # creates a transient unit as the authentik user with the server's
-  # serviceConfig (akOptions). Secrets reach the transient unit as a systemd
-  # credential (LoadCredential=secret:<path>), never as an argument or env
-  # var, so no other user can read them from /proc or `systemctl show`. The Python
-  # code creates/updates the Outpost model and sets its token's key to the
-  # pre-defined value. Idempotent: get_or_create + token.key = ... save.
-  mkOutpostSetup = name: outpostName: typeEnum: tokenPath: hostEnv: hostBrowserEnv: ''
-    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect \
-      ${concatStringsSep " \\\n      " akOptions} \
-      --property LoadCredential=secret:${tokenPath} \
-      --setenv OUTPOST_NAME="${outpostName}" \
-      --setenv OUTPOST_TYPE_ENUM="${typeEnum}" \
-      ${hostEnv} \
-      ${hostBrowserEnv} \
-      --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c '
-import os
-from dataclasses import asdict
-from authentik.outposts.models import Outpost, OutpostType
-key = open(os.environ["CREDENTIALS_DIRECTORY"] + "/secret").read().rstrip("\n")
-name = os.environ["OUTPOST_NAME"]
-otype = os.environ["OUTPOST_TYPE_ENUM"]
-type_map = {"proxy": OutpostType.PROXY, "ldap": OutpostType.LDAP}
-outpost, created = Outpost.objects.get_or_create(
-    name=name,
-    defaults={"type": type_map[otype]},
-)
-# Set authentik_host in the outpost config (the admin UI reads this;
-# AUTHENTIK_HOST env var overrides at runtime but the stored config is
-# what the UI displays — without it the outpost shows a "domain not
-# configured" warning).
-config = outpost.config
-config.authentik_host = os.environ.get("OUTPOST_HOST", "http://localhost:9000")
-browser = os.environ.get("OUTPOST_HOST_BROWSER")
-if browser:
-    config.authentik_host_browser = browser
-outpost.config = config
-outpost.save()
-token = outpost.token
-token.key = key
-token.save()
-print(f"Outpost {name}: token set (created={created})")
-'
-  '';
+  outpostSetup =
+    type: outpostName:
+    akRun {
+      script = ./outpost-setup.py;
+      secretFile = outpostTokens.${type};
+      environment = {
+        OUTPOST_NAME = outpostName;
+        OUTPOST_TYPE = type;
+        OUTPOST_HOST = "http://localhost:9000";
+        OUTPOST_HOST_BROWSER = optionalString (effectiveDomain != null) "http://${effectiveDomain}";
+      };
+    };
 in
 {
   options.services.firn.authentik = {
@@ -191,22 +156,9 @@ in
           TimeoutStartSec = 120;
         };
         path = [ pkgs.coreutils ];
-        script = concatStringsSep "\n" (
-          optional (outpostTokens ? proxy)
-            (mkOutpostSetup "proxy" "authentik Embedded Proxy" "proxy"
-              outpostTokens.proxy
-              ''--setenv OUTPOST_HOST="http://localhost:9000"''
-              (if effectiveDomain != null
-               then ''--setenv OUTPOST_HOST_BROWSER="http://${effectiveDomain}"''
-               else ''--setenv OUTPOST_HOST_BROWSER=""''))
-          ++ optional (outpostTokens ? ldap)
-            (mkOutpostSetup "ldap" "authentik Embedded LDAP" "ldap"
-              outpostTokens.ldap
-              ''--setenv OUTPOST_HOST="http://localhost:9000"''
-              (if effectiveDomain != null
-               then ''--setenv OUTPOST_HOST_BROWSER="http://${effectiveDomain}"''
-               else ''--setenv OUTPOST_HOST_BROWSER=""''))
-        );
+        script =
+          optionalString (outpostTokens ? proxy) (outpostSetup "proxy" "authentik Embedded Proxy")
+          + optionalString (outpostTokens ? ldap) (outpostSetup "ldap" "authentik Embedded LDAP");
       };
     })
 

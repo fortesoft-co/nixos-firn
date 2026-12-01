@@ -11,9 +11,9 @@ let
   cfg = config.services.firn.authentik;
   inherit (import ../common.nix { inherit config lib options pkgs; })
     hasDeclared
-    akOptions
     akServiceProperties
     akPython
+    akRun
     ;
 
   ds = cfg.directorySource;
@@ -41,28 +41,14 @@ let
   userValues = f: filter (v: v != null) (map f (attrValues cfg.users));
 
   usersCommand = pkgs.writeShellScriptBin "firn-users" ''
-    set -euo pipefail
-    usage() {
-      cat >&2 <<'EOF'
-    usage: firn-users list             people: who owns them, and whether they're active
-           firn-users show <user>      print someone as a services.firn.authentik.users entry
-           firn-users unlock <user>    undo a deactivation, whoever did it
-    EOF
-      exit 2
+    export PATH=${makeBinPath [ pkgs.coreutils pkgs.gnused ]}:$PATH
+    export FIRN_USERS_RUN=${
+      pkgs.writeShellScript "firn-users-run" (akRun {
+        script = ./users-cli.py;
+        passEnvironment = [ "FIRN_ACTION" "FIRN_USER" ];
+      })
     }
-    action=''${1:-}
-    case "$action" in
-      list) [ $# -eq 1 ] || usage ;;
-      show|unlock) [ $# -eq 2 ] || usage ;;
-      *) usage ;;
-    esac
-    [ "$(${pkgs.coreutils}/bin/id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
-    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect --quiet \
-      ${concatStringsSep " \\\n      " akOptions} \
-      --setenv FIRN_ACTION="$action" \
-      --setenv FIRN_USER="''${2:-}" \
-      --working-directory /var/lib/authentik \
-      -- ${akPython ./users-cli.py} 2>/dev/null | ${pkgs.gnused}/bin/sed -n 's/^FIRN //p'
+    exec ${pkgs.runtimeShell} ${./firn-users.sh} "$@"
   '';
 in
 {

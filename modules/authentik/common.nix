@@ -144,6 +144,28 @@ let
     pkgs.writeShellScript "authentik-python" ''
       exec ${managePy} shell -c 'exec(compile(open("${file}").read(), "${baseNameOf file}", "exec"), {"__name__": "firn"})'
     '';
+
+  # The shell command that runs a Python file inside Authentik in a transient
+  # unit, as the server runs. A secret reaches the script as the systemd
+  # credential "secret", never as an argument or variable other users could
+  # read from /proc or `systemctl show`.
+  akRun =
+    {
+      script,
+      environment ? { },
+      # Variables taken from the caller.
+      passEnvironment ? [ ],
+      secretFile ? null,
+    }:
+    concatStringsSep " \\\n  " (
+      [ "${config.systemd.package}/bin/systemd-run --wait --pipe --collect" ]
+      ++ akOptions
+      ++ optional (secretFile != null) "--property LoadCredential=secret:${secretFile}"
+      ++ mapAttrsToList (k: v: "--setenv ${escapeShellArg "${k}=${v}"}") environment
+      ++ map (k: "--setenv ${k}") passEnvironment
+      ++ [ "--working-directory /var/lib/authentik -- ${akPython script}" ]
+    )
+    + "\n";
 in
 {
   inherit
@@ -169,5 +191,6 @@ in
     managePy
     akServiceProperties
     akPython
+    akRun
     ;
 }
