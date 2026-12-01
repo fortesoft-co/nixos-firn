@@ -1,0 +1,173 @@
+# Values and helpers the topic files share. Not a module: each imports it.
+{
+  config,
+  lib,
+  options,
+  pkgs,
+}:
+with lib;
+let
+  cfg = config.services.firn.authentik;
+
+  # firn web provides the nginx backbone + the services.firn.web.vhosts map
+  # the admin UI registers with. firn dns provides the internal zone the
+  # admin subdomain is derived from. Both via guarded `options.services ? firn.<module>`
+  # checks so a host without them doesn't force the cfg namespace.
+  # Integration blocks are wrapped in optionalAttrs on the option's existence
+  # (options never depend on config, so no recursion): a false mkIf still
+  # counts as a definition, which fails when the other module isn't imported.
+  webDeclared = options.services ? firn.web;
+  hasLocalweb = options.services ? firn.web && config.services.firn.web.enable;
+  hasLocaldns = options.services ? firn.dns && config.services.firn.dns.enable;
+  hasCloudflared = options.services ? cloudflared && config.services.cloudflared.enable;
+  directoryDeclared = options.services ? firn.directory;
+  hasDirectory = directoryDeclared && config.services.firn.directory.enable;
+
+  publicDomain = cfg.dashboard.publicDomain;
+
+  # The local subdomain server_name for the admin UI vhost: "auth" under the
+  # firn dns internal zone. null when firn dns is absent AND no explicit
+  # dashboard.domain — then there's no local vhost (public access via
+  # dashboard.publicDomain + cloudflared, or the host sets up nginx manually).
+  # A let binding, not a config contribution, so it cannot recurse (see the
+  # effectiveDomain pattern in nixos-hermes integrations-localweb).
+  effectiveDomain =
+    if cfg.dashboard.domain != null
+    then cfg.dashboard.domain
+    else if hasLocaldns
+    then "auth.${config.services.firn.dns.internalDomain}"
+    else null;
+
+  # Whether the local admin vhost terminates TLS — read from the vhost, so a
+  # host that sets services.firn.web.vhosts.<domain>.tls directly counts too.
+  localTls =
+    hasLocalweb && effectiveDomain != null
+    && (config.services.firn.web.vhosts.${effectiveDomain}.tls or false);
+
+  # Bootstrap password/hash/token are runtime files merged into the same
+  # env-file assembly as cfg.secrets (effectiveSecrets), so the one-shot
+  # assembly handles them with no extra plumbing.
+  bootstrapSecrets =
+    optionalAttrs (cfg.bootstrap.passwordFile != null) { AUTHENTIK_BOOTSTRAP_PASSWORD = cfg.bootstrap.passwordFile; }
+    // optionalAttrs (cfg.bootstrap.passwordHashFile != null) { AUTHENTIK_BOOTSTRAP_PASSWORD_HASH = cfg.bootstrap.passwordHashFile; }
+    // optionalAttrs (cfg.bootstrap.tokenFile != null) { AUTHENTIK_BOOTSTRAP_TOKEN = cfg.bootstrap.tokenFile; };
+
+  # Server env-var secrets = caller secrets + bootstrap password/hash/token.
+  effectiveSecrets = cfg.secrets // bootstrapSecrets;
+  hasServerSecrets = effectiveSecrets != { };
+
+  # Outpost token keys: attrset of name → tokenKeyFile for enabled outposts
+  # that have a token key declared. The module auto-provisions each outpost
+  # + token in authentik's DB via an `ak shell` oneshot (authentik-outpost-
+  # setup), and the authentik-secrets oneshot writes the per-outpost env file
+  # (AUTHENTIK_TOKEN=<key>) that the outpost service reads.
+  outpostTokens =
+    optionalAttrs (cfg.outposts.proxy.enable && cfg.outposts.proxy.tokenKeyFile != null) {
+      proxy = cfg.outposts.proxy.tokenKeyFile;
+    }
+    // optionalAttrs (cfg.outposts.ldap.enable && cfg.outposts.ldap.tokenKeyFile != null) {
+      ldap = cfg.outposts.ldap.tokenKeyFile;
+    };
+
+  # Env files assembled by the authentik-secrets oneshot from the runtime
+  # secret files (raw values → `KEY=value` lines). systemd loads EnvironmentFile as
+  # root before ExecStart, so root-only 0600 files are fine — the DynamicUser
+  # authentik process never reads them, it gets the vars via systemd. Non-secret
+  # env rides on systemd Environment instead (see below), so these files are
+  # secrets only.
+  secretsEnvFile = "/run/authentik-secrets/env";
+  outpostEnvFile = name: "/run/authentik-secrets/${name}.env";
+
+  # Whether any people or groups are declared.
+  hasDeclared = cfg.users != { } || cfg.groups != { };
+
+  q = builtins.toJSON;
+
+  # A blueprint Authentik applies on its own. Raw YAML entries, because the
+  # !Find and !KeyOf tags can't be produced by the Nix→YAML generator.
+  mkBlueprint =
+    name: entries:
+    pkgs.writeText "${name}.yaml" (
+      concatLines (
+        [
+          "version: 1"
+          "metadata:"
+          "  name: ${name}"
+          "  labels:"
+          "    blueprints.goauthentik.io/instantiate: \"true\""
+          "entries:"
+        ]
+        ++ entries
+      )
+    );
+
+  # Has another blueprint applied first.
+  metaApply = name: [
+    "  - model: authentik_blueprints.metaapplyblueprint"
+    "    attrs:"
+    "      identifiers:"
+    "        name: ${builtins.toJSON name}"
+    "      required: true"
+  ];
+
+  # Properties from the authentik service's serviceConfig, passed to
+  # `systemd-run` so the outpost-setup oneshot can run `manage.py shell` in
+  # the same context as the authentik server (same user, env, state dir).
+  # Same pattern as the upstream `ak` wrapper.
+  akOptions = flatten (
+    mapAttrsToList
+      (k: vs: map (v: "--property ${k}=${if isBool v then boolToString v else toString v}") (toList vs))
+      (removeAttrs config.systemd.services.authentik.serviceConfig [
+        "ExecStart"
+        "ExecStartPre"
+        "Restart"
+        "RestartSec"
+        "WorkingDirectory"
+      ])
+  );
+
+  managePy = "${config.services.authentik.authentikComponents.manage}/bin/manage.py";
+
+  # For units that run as the Authentik server does: its serviceConfig, minus
+  # what makes it the server.
+  akServiceProperties = removeAttrs config.systemd.services.authentik.serviceConfig [
+    "ExecStart"
+    "ExecStartPre"
+    "Restart"
+    "RestartSec"
+    "WorkingDirectory"
+  ];
+
+  # A Python file inside Authentik (`manage.py shell`), as an ExecStart.
+  akPython =
+    file:
+    pkgs.writeShellScript "authentik-python" ''
+      exec ${managePy} shell -c 'exec(compile(open("${file}").read(), "${baseNameOf file}", "exec"), {"__name__": "firn"})'
+    '';
+in
+{
+  inherit
+    webDeclared
+    hasLocalweb
+    hasLocaldns
+    hasCloudflared
+    directoryDeclared
+    hasDirectory
+    publicDomain
+    effectiveDomain
+    localTls
+    effectiveSecrets
+    hasServerSecrets
+    outpostTokens
+    secretsEnvFile
+    outpostEnvFile
+    hasDeclared
+    q
+    mkBlueprint
+    metaApply
+    akOptions
+    managePy
+    akServiceProperties
+    akPython
+    ;
+}
