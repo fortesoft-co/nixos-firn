@@ -1,0 +1,470 @@
+# services.firn.authentik.users and .groups: declared people are created,
+# kept as declared and never unlocked; existing ones are taken over only when
+# they match; removed ones are disabled and come back; what config doesn't
+# declare is left alone.
+{ pkgs, self }:
+let
+  inherit (pkgs) lib;
+  ids = {
+    alice = "aaaaaaaa-0000-4000-8000-00000000000a";
+    # A version 3 UUID, as lldap makes them.
+    bob = "6a074758-8db6-3003-8ad5-fe6d1a3118a7";
+    carol = "cccccccc-0000-4000-8000-00000000000c";
+    dave = "dddddddd-0000-4000-8000-00000000000d";
+  };
+  alice = {
+    id = ids.alice;
+    email = "alice@example.com";
+    displayName = "Alice";
+    groups = [
+      "ops"
+      "readers"
+    ];
+    initialPasswordFile = "/run/test-secrets/alice";
+  };
+  bob = {
+    id = ids.bob;
+    groups = [ "readers" ];
+    initialPasswordFile = "/run/test-secrets/bob";
+  };
+  dave = {
+    id = ids.dave;
+    email = "dave@example.com";
+    displayName = "Dave";
+    groups = [ "readers" ];
+  };
+  with' = users: {
+    configuration.services.firn.authentik.users = lib.mkForce users;
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "firn-authentik-users";
+
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      imports = [
+        self.nixosModules.web
+        self.nixosModules.authentik
+      ];
+
+      virtualisation.memorySize = 4096;
+      virtualisation.cores = 4;
+      virtualisation.diskSize = 4096;
+      system.switch.enable = true;
+
+      environment.systemPackages = [
+        pkgs.curl
+        pkgs.jq
+      ];
+      networking.hosts."127.0.0.1" = [ "auth.example.com" ];
+
+      systemd.services.test-secrets = {
+        wantedBy = [ "multi-user.target" ];
+        before = [
+          "authentik-secrets.service"
+          "authentik-provider-secret-setup.service"
+          "firn-users.service"
+        ];
+        serviceConfig.Type = "oneshot";
+        serviceConfig.RemainAfterExit = true;
+        script = ''
+          install -d -m 0700 /run/test-secrets
+          umask 077
+          echo 'test-secret-key-0123456789abcdef0123456789abcdef' > /run/test-secrets/ak-secret
+          echo 'akadmin-password-1' > /run/test-secrets/ak-admin
+          echo 'test-api-token-0123456789' > /run/test-secrets/ak-token
+          echo 'notes-client-secret-0123456789' > /run/test-secrets/notes
+          echo 'alice-initial-pw-1' > /run/test-secrets/alice
+          echo 'bob-initial-pw-1' > /run/test-secrets/bob
+        '';
+      };
+      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      # The test starts it itself, so that what it finds is predictable.
+      systemd.timers.firn-users.enable = false;
+
+      services.firn.web.enable = true;
+      services.firn.authentik = {
+        enable = true;
+        url = "http://auth.example.com";
+        dashboard.domain = "auth.example.com";
+        secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";
+        bootstrap = {
+          email = "admin@example.com";
+          passwordFile = "/run/test-secrets/ak-admin";
+          tokenFile = "/run/test-secrets/ak-token";
+        };
+        groups = {
+          ops.admin = true;
+          readers = { };
+        };
+        users = { inherit alice bob; };
+        oidcClients.notes = {
+          clientSecretFile = "/run/test-secrets/notes";
+          redirectUris = [ "https://notes.example.com/cb" ];
+          groups = [ "readers" ];
+        };
+      };
+
+      specialisation = {
+        adopt = with' {
+          inherit alice bob dave;
+          carol = {
+            id = ids.carol;
+            groups = [ "readers" ];
+          };
+        };
+        no-bob = with' { inherit alice; };
+        nobody = with' { };
+        nobody-limited.configuration.services.firn.authentik = {
+          users = lib.mkForce { };
+          maxUserRemovals = 1;
+        };
+        new-id = with' {
+          inherit alice;
+          bob = bob // {
+            id = ids.carol;
+          };
+        };
+        # Each takes the name the other one frees.
+        renamed = with' {
+          alicia = alice;
+          alice = bob;
+        };
+        mfa.configuration.services.firn.authentik.mfa = {
+          enforce = true;
+          methods = [ "totp" ];
+        };
+        admin-readers.configuration.services.firn.authentik.groups.readers.admin = true;
+        admin-team.configuration.services.firn.authentik.groups.team.admin = true;
+      };
+    };
+
+  testScript =
+    { nodes, ... }:
+    ''
+      import json
+
+      api = "http://127.0.0.1:9000/api/v3"
+      auth = "-H 'Authorization: Bearer test-api-token-0123456789' -H 'Content-Type: application/json'"
+      top = "${nodes.machine.system.build.toplevel}"
+      ids = json.loads('${builtins.toJSON ids}')
+
+      def get(path):
+        return json.loads(machine.succeed(f"curl -sf {auth} '{api}{path}'"))
+
+      def call(method, path, body=None, base=api, code=False):
+        data = f"-d '{json.dumps(body)}'" if body is not None else ""
+        if code:
+          return machine.succeed(f"curl -s -o /tmp/out -w '%{{http_code}}' -X {method} {auth} {data} '{base}{path}'")
+        out = machine.succeed(f"curl -sf -X {method} {auth} {data} '{base}{path}'")
+        return json.loads(out) if out else None
+
+      def user(name):
+        found = get(f"/core/users/?username={name}")["results"]
+        return found[0] if found else None
+
+      def groups(name):
+        return sorted(g["name"] for g in user(name)["groups_obj"])
+
+      def group(name):
+        found = get(f"/core/groups/?include_users=false&name={name}")["results"]
+        return found[0] if found else None
+
+      def patch(username_, **body):
+        call("PATCH", f"/core/users/{user(username_)["pk"]}/", body)
+
+      def join(g, name):
+        call("POST", f"/core/groups/{group(g)['pk']}/add_user/", {"pk": user(name)["pk"]})
+
+      def add(username_, **body):
+        call("POST", "/core/users/", {"username": username_, "name": username_, "is_active": True, **body})
+
+      def password_ok(name, password):
+        # The login flow's password stage, through the API.
+        machine.succeed("rm -f /tmp/jar")
+        flow = "http://127.0.0.1:9000/api/v3/flows/executor/default-authentication-flow/?query="
+        curl = "curl -sfL -c /tmp/jar -b /tmp/jar -H 'Content-Type: application/json'"
+        machine.succeed(f"{curl} '{flow}'")
+        out = machine.succeed(f"""{curl} -d '{json.dumps({"component": "ak-stage-identification", "uid_field": name})}' '{flow}'""")
+        if json.loads(out)["component"] == "ak-stage-password":
+          out = machine.succeed(f"""{curl} -d '{json.dumps({"component": "ak-stage-password", "password": password})}' '{flow}'""")
+        return "xak-flow-redirect" in out
+
+      def session(path, jar="/tmp/jar"):
+          return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -b {jar} '{api}{path}'")
+
+      def settings(**fields):
+          # The person's own settings form, as the session in /tmp/jar.
+          flow = f"{api}/flows/executor/default-user-settings-flow/?query="
+          curl = "curl -sL -c /tmp/jar -b /tmp/jar -H 'Content-Type: application/json'"
+          form = json.loads(machine.succeed(f"{curl} '{flow}'"))
+          assert form["component"] == "ak-stage-prompt", form
+          body = {f["field_key"]: f.get("initial_value", "") for f in form["fields"]}
+          body.update(component="ak-stage-prompt", **fields)
+          csrf = machine.succeed("awk '$6 == \"authentik_csrf\" {print $7}' /tmp/jar").strip()
+          return machine.succeed(f"{curl} -H 'X-authentik-CSRF: {csrf}' -d '{json.dumps(body)}' '{flow}'")
+
+      def apply(ok=True):
+        status, _ = machine.execute("systemctl start firn-users.service")
+        assert (status == 0) == ok, machine.succeed("journalctl -u firn-users -n 30 --no-pager")
+        return machine.succeed("journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID firn-users) -o cat | grep -v '^{' || true")
+
+      def switch(spec="", ok=True):
+        path = f"{top}/specialisation/{spec}" if spec else top
+        status, out = machine.execute(f"{path}/bin/switch-to-configuration test 2>&1")
+        assert (status == 0) == ok, out
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:9000/-/health/ready/", timeout=300)
+        return machine.succeed("journalctl _SYSTEMD_INVOCATION_ID=$(systemctl show -P InvocationID firn-users) -o cat | grep -v '^{' || true")
+
+      machine.wait_for_unit("authentik.service")
+      machine.wait_for_open_port(9000, timeout=600)
+      machine.wait_until_succeeds("systemctl show -P Result firn-users | grep -x success && journalctl -u firn-users -o cat | grep 'user bob: created'", timeout=600)
+      machine.wait_for_unit("nginx.service")
+      # The token is made on the worker's first run.
+      machine.wait_until_succeeds(f"curl -sf {auth} {api}/core/users/me/", timeout=300)
+      machine.wait_until_succeeds(f"curl -sfL -H 'Content-Type: application/json' '{api}/flows/executor/default-authentication-flow/?query='", timeout=300)
+
+      with subtest("declared people and groups exist as declared"):
+        a, b = user("alice"), user("bob")
+        assert a["email"] == "alice@example.com" and a["name"] == "Alice" and a["is_active"], a
+        assert a["attributes"]["upn"] == ids["alice"] and a["attributes"]["nixos-firn-managed"] is True, a
+        assert a["attributes"]["goauthentik.io/user/can-change-username"] is False, a
+        assert a["attributes"]["goauthentik.io/user/can-change-email"] is False, a
+        assert "goauthentik.io/user/can-change-email" not in b["attributes"], b
+        assert groups("alice") == ["ops", "readers"] and groups("bob") == ["readers"]
+        assert a["is_superuser"] and not b["is_superuser"], a
+        assert group("ops")["is_superuser"] and not group("readers")["is_superuser"]
+        assert password_ok("alice", "alice-initial-pw-1")
+        assert not password_ok("alice", "wrong-password")
+
+      with subtest("apps limited to a declared group are set up"):
+        machine.wait_for_unit("authentik-gate-groups.service", timeout=300)
+        app = get("/core/applications/notes/")
+        assert [x["group_obj"]["name"] for x in get(f"/policies/bindings/?target={app['pk']}")["results"]] == ["readers"]
+
+      with subtest("a second run changes nothing"):
+        out = apply()
+        assert "user" not in out and "group" not in out, out
+
+      with subtest("what config owns is put back, the password isn't touched"):
+        call("POST", f"/core/users/{user('alice')['pk']}/set_password/", {"password": "alice-own-password-22"})
+        call("POST", "/core/groups/", {"name": "extra"})
+        patch("alice", email="other@example.com", name="Other")
+        a = user("alice")
+        patch("alice", username="ali")
+        call("PATCH", f"/core/users/{a['pk']}/", {"attributes": {"upn": "x", "theirs": "kept"}})
+        join("extra", "ali")
+        call("POST", f"/core/groups/{group('readers')['pk']}/remove_user/", {"pk": a["pk"]})
+        apply()
+        a = user("alice")
+        assert a and a["email"] == "alice@example.com" and a["name"] == "Alice", a
+        assert a["attributes"]["upn"] == ids["alice"] and a["attributes"]["theirs"] == "kept", a
+        assert groups("alice") == ["ops", "readers"], groups("alice")
+        assert password_ok("alice", "alice-own-password-22") and not password_ok("alice", "alice-initial-pw-1")
+        # Config doesn't set bob's address or display name: theirs.
+        patch("bob", email="bob@example.com", name="Robert")
+        apply()
+        assert user("bob")["email"] == "bob@example.com" and user("bob")["name"] == "Robert"
+
+      with subtest("people can't change what config owns, and can change the rest"):
+        assert password_ok("alice", "alice-own-password-22")
+        for field in ({"username": "ally"}, {"name": "Ally"}, {"email": "ally@example.com"}):
+          out = settings(**field)
+          assert "response_errors" in out, out
+        a = user("alice")
+        assert (a["username"], a["name"], a["email"]) == ("alice", "Alice", "alice@example.com"), a
+        call("POST", f"/core/users/{user('bob')['pk']}/set_password/", {"password": "bob-own-password-22"})
+        assert password_ok("bob", "bob-own-password-22")
+        out = settings(name="Bobby")
+        assert user("bob")["name"] == "Bobby", out
+        out = settings(username="bobby")
+        assert user("bob") and not user("bobby"), out
+
+      with subtest("removing someone ends their sessions"):
+        assert session("/core/users/me/") == "200"
+        switch("no-bob")
+        assert session("/core/users/me/") == "403"
+        assert not password_ok("bob", "bob-own-password-22")
+        switch()
+        assert password_ok("bob", "bob-own-password-22")
+
+      with subtest("a lock is never undone, except by root"):
+        patch("alice", is_active=False)
+        apply()
+        switch("no-bob")
+        switch()
+        assert not user("alice")["is_active"]
+        assert user("bob")["is_active"]
+        assert "alice\tconfig\tdisabled" in machine.succeed("firn-users list")
+        machine.succeed("firn-users unlock alice")
+        assert user("alice")["is_active"]
+        assert machine.execute("firn-users unlock alice")[0] != 0
+        assert machine.execute("firn-users unlock nobody")[0] != 0
+
+      with subtest("groups keep their name, admin rights and existence"):
+        add("eve", email="eve@example.com")
+        join("readers", "eve")
+        call("PATCH", f"/core/groups/{group('readers')['pk']}/", {"name": "lookers", "is_superuser": True})
+        call("PATCH", f"/core/groups/{group('lookers')['pk']}/", {"parents": [group("ops")["pk"]]})
+        out = apply()
+        assert "taken out of ops" in out, out
+        assert not group("readers")["is_superuser"] and not group("lookers")
+        assert groups("eve") == ["readers"] and not user("eve")["is_superuser"]
+        call("DELETE", f"/core/groups/{group('readers')['pk']}/")
+        out = apply()
+        assert "group readers: was deleted, recreated" in out, out
+        assert groups("bob") == ["readers"] and groups("eve") == []
+
+      with subtest("an ID can't be given to a second person"):
+        assert call("PATCH", f"/core/users/{user('eve')['pk']}/", {"attributes": {"upn": ids["bob"]}}, code=True) == "400"
+        out = machine.succeed(f"""sudo -u postgres psql -At authentik -c "update authentik_core_user set attributes = '{{\\"upn\\": \\"{ids['bob']}\\"}}' where username = 'eve'" """)
+        out = apply(ok=False)
+        assert "eve has the ID" in out, out
+        call("PATCH", f"/core/users/{user('eve')['pk']}/", {"attributes": {"nixos-firn-managed": True}})
+        assert "marker removed" in apply()
+        assert user("eve")["attributes"] == {}
+
+      with subtest("a taken address is reported, the rest still applies"):
+        machine.succeed("""sudo -u postgres psql -At authentik -c "update authentik_core_user set email = 'ALICE@example.com' where username = 'eve'" """)
+        patch("alice", email="elsewhere@example.com")
+        join("extra", "alice")
+        out = apply(ok=False)
+        assert "the email address alice@example.com is eve" in out, out
+        assert groups("alice") == ["ops", "readers"]
+        patch("eve", email="eve@example.com")
+        apply()
+        assert user("alice")["email"] == "alice@example.com"
+
+      with subtest("deleting what config declares is refused in the UI"):
+        ui = "http://auth.example.com/api/v3"
+        assert call("DELETE", f"/core/users/{user('bob')['pk']}/", base=ui, code=True) == "403"
+        assert "NixOS configuration" in machine.succeed("cat /tmp/out")
+        assert call("DELETE", f"/core/groups/{group('readers')['pk']}/", base=ui, code=True) == "403"
+        assert call("DELETE", f"/core/groups/{group('extra')['pk']}/", base=ui, code=True) == "204"
+        assert call("PATCH", f"/core/users/{user('eve')['pk']}/", {"name": "Eve"}, base=ui, code=True) == "200"
+        assert call("DELETE", f"/core/users/{user('eve')['pk']}/", base=ui, code=True) == "204"
+        assert user("bob") and group("readers")
+
+      with subtest("deleted another way: recreated, same ID, no password, lock kept"):
+        patch("bob", is_active=False)
+        apply()
+        call("DELETE", f"/core/users/{user('bob')['pk']}/")
+        out = apply()
+        assert "recreated with the same ID and no password" in out, out
+        b = user("bob")
+        assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["readers"], b
+        assert not b["is_active"]
+        machine.succeed("firn-users unlock bob")
+        assert not password_ok("bob", "bob-initial-pw-1")
+
+      with subtest("someone who exists is taken over only when everything matches"):
+        add("carol", email="carol@example.com")
+        add("dave", email="dave@example.com", attributes={"upn": ids["dave"]})
+        patch("dave", name="Dave")
+        out = switch("adopt", ok=False)
+        assert "user carol: not created: the username is carol" in out, out
+        assert "user dave: not taken over" in out and "the groups are none" in out, out
+        assert "nixos-firn-managed" not in user("carol")["attributes"]
+        assert "no permanent ID" in machine.execute("firn-users show carol")[1]
+        join("readers", "dave")
+        out = apply(ok=False)
+        assert "user dave: existed and matches, now declared" in out and "carol" in out, out
+        assert user("dave")["attributes"]["nixos-firn-managed"] is True
+        shown = machine.succeed("firn-users show dave")
+        assert f'id = "{ids["dave"]}";' in shown and 'groups = [ "readers" ];' in shown, shown
+
+      with subtest("removed: disabled, nothing else changes; declared again: back"):
+        out = switch()
+        assert "user dave: no longer declared, disabled; still in: readers" in out, out
+        d = user("dave")
+        assert not d["is_active"] and groups("dave") == ["readers"], d
+        assert d["attributes"]["nixos-firn-managed"].startswith("removed "), d
+        assert d["attributes"]["upn"] == ids["dave"] and d["email"] == "dave@example.com", d
+        switch("adopt", ok=False)
+        assert user("dave")["is_active"] and user("dave")["attributes"]["nixos-firn-managed"] is True
+
+      with subtest("removed, then enabled by an admin: theirs, as they were"):
+        switch()
+        patch("dave", is_active=True)
+        out = apply()
+        assert "managed there now" in out, out
+        d = user("dave")
+        assert d["is_active"] and groups("dave") == ["readers"], d
+        assert d["attributes"] == {"upn": ids["dave"]}, d
+        apply()
+        assert user("dave")["is_active"]
+        out = switch("adopt", ok=False)
+        assert "user dave: existed and matches" in out, out
+
+      with subtest("someone removed can be deleted in the UI"):
+        switch()
+        assert call("DELETE", f"/core/users/{user('dave')['pk']}/", base=ui, code=True) == "204"
+        apply()
+        assert not user("dave")
+
+      with subtest("too many removals at once: nobody is disabled"):
+        out = switch("nobody-limited", ok=False)
+        assert "more than maxUserRemovals (1)" in out, out
+        assert user("alice")["is_active"] and user("bob")["is_active"]
+
+      with subtest("a changed ID is refused and locks nobody out"):
+        out = switch("new-id", ok=False)
+        assert "the ID in config changed" in out, out
+        assert user("bob")["is_active"] and user("bob")["attributes"]["upn"] == ids["bob"]
+
+      with subtest("renames are recognized by ID, also into a name that gets free"):
+        apk, bpk = user("alice")["pk"], user("bob")["pk"]
+        switch("renamed")
+        assert user("alicia")["pk"] == apk and user("alice")["pk"] == bpk and not user("bob")
+        assert user("alice")["attributes"]["upn"] == ids["bob"]
+
+      with subtest("an existing group with strangers isn't made an admin group"):
+        add("mallory")
+        call("POST", "/core/groups/", {"name": "team"})
+        join("team", "mallory")
+        out = switch("admin-team", ok=False)
+        assert "would make admins of people" in out and "mallory" in out, out
+        assert not group("team")["is_superuser"] and not user("mallory")["is_superuser"]
+        # The same inside a group within it, and for a group declared before.
+        call("POST", f"/core/groups/{group('team')['pk']}/remove_user/", {"pk": user("mallory")["pk"]})
+        call("POST", "/core/groups/", {"name": "inner", "parents": [group("team")["pk"]]})
+        join("inner", "mallory")
+        assert "would make admins of people" in apply(ok=False)
+        call("DELETE", f"/core/groups/{group('inner')['pk']}/")
+        assert "existed, now declared" in apply() and group("team")["is_superuser"]
+        join("readers", "mallory")
+        out = switch("admin-readers", ok=False)
+        assert "would make admins of people" in out and not group("readers")["is_superuser"], out
+        assert groups("alice") == ["ops", "readers"]
+        call("POST", f"/core/groups/{group('readers')['pk']}/remove_user/", {"pk": user("mallory")["pk"]})
+        apply()
+        assert group("readers")["is_superuser"]
+        # An admin group's other members are the admins' business.
+        join("readers", "mallory")
+        call("PATCH", f"/core/groups/{group('readers')['pk']}/", {"is_superuser": False})
+        apply()
+        assert group("readers")["is_superuser"] and user("mallory")["is_superuser"]
+        assert user("bob")
+
+      with subtest("the last person removed from config is disabled too"):
+        out = switch("nobody")
+        assert not user("alice")["is_active"] and not user("bob")["is_active"]
+        switch()
+        assert user("alice")["is_active"] and user("bob")["is_active"]
+        assert user("mallory")["is_active"] and user("akadmin")["is_active"]
+
+      with subtest("root gets in with a recovery link, MFA enforced"):
+        assert password_ok("akadmin", "akadmin-password-1")
+        switch("mfa")
+        machine.wait_until_succeeds(f"curl -sf {auth} '{api}/managed/blueprints/?name=firn-mfa' | jq -e '.results[0].status == \"successful\"'", timeout=300)
+        assert not password_ok("akadmin", "akadmin-password-1"), "MFA isn't enforced"
+        link = machine.succeed("ak create_recovery_key 10 akadmin 2>/dev/null | grep -o '/recovery/use-token/[^ ]*'").strip()
+        machine.succeed(f"rm -f /tmp/jar; curl -s -o /dev/null -c /tmp/jar -b /tmp/jar 'http://127.0.0.1:9000{link}'")
+        assert session("/core/users/me/") == "200" and session("/core/users/") == "200"
+
+      with subtest("no password in the store, on a command line or in the journal"):
+        machine.fail("grep -rlE 'alice-initial|bob-initial' /etc/systemd/system/ ${nodes.machine.system.build.toplevel}/etc 2>/dev/null")
+        machine.fail("journalctl | grep -E 'alice-initial-pw|bob-initial-pw' | grep -v test-secrets")
+    '';
+}

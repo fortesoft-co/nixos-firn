@@ -3,8 +3,8 @@
 `nixosModules.authentik` · options under `services.firn.authentik`
 
 Single sign-on with [Authentik](https://goauthentik.io), configured from
-Nix: OIDC clients, forward auth for apps without a login, users and groups
-synced from the [directory](directory.md), invitations, enforced MFA and a
+Nix: OIDC clients, forward auth for apps without a login, people and groups
+declared here or synced from the [directory](directory.md), invitations, enforced MFA and a
 public login. Nothing needs the admin UI. It builds on
 [authentik-nix](https://github.com/nix-community/authentik-nix), which the
 flake brings in.
@@ -30,6 +30,7 @@ services.firn.authentik = {
 - [Setup and secrets](#setup-and-secrets)
 - [Apps with OIDC](#apps-with-oidc)
 - [Apps without a login](#apps-without-a-login)
+- [Declared people](#declared-people)
 - [Users from the directory](#users-from-the-directory)
 - [User IDs apps see](#user-ids-apps-see)
 - [Inviting people](#inviting-people)
@@ -123,6 +124,81 @@ The LDAP outpost (`outposts.ldap`) does the same for apps that only speak
 LDAP but should see Authentik's users. Apps that can bind to the
 [directory](directory.md) itself don't need it.
 
+## Declared people
+
+```nix
+services.firn.authentik = {
+  groups = {
+    family = { };
+    operators.admin = true;             # members are Authentik admins
+  };
+  users.alice = {
+    id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";      # uuidgen, once
+    email = "alice@example.com";
+    displayName = "Alice";
+    groups = [ "family" "operators" ];
+    initialPasswordFile = "/run/secrets/alice-initial";
+  };
+};
+```
+
+People you declare are config's; everyone else is managed in Authentik and
+left alone. `firn-users.service` applies them on every deploy and every 5
+minutes, logging each correction. A problem with one person doesn't stop the
+others; it fails the unit, and with it the deploy's report.
+
+| | Config owns it | Left to people |
+|---|---|---|
+| ID, username, existence | always | |
+| Email, display name | when set | when `null` |
+| Groups | the full set; anything else is taken away | |
+| Password | `initialPasswordFile`, once at creation | afterwards, with MFA and sessions |
+| Deactivation | | an admin's, in Authentik |
+
+- **The ID is permanent.** Apps know the person by it, so a rename keeps
+  their accounts and a database rebuilt from nothing still has the same
+  people. Any UUID version works. Changing it fails.
+- **People can't change what config owns** in their settings: the username,
+  and email and display name when set. An admin's edits are put back.
+- **A deactivated person stays deactivated**, whatever config says. Root can
+  undo it: `firn-users unlock <name>`.
+- **Marked in the UI** by the attribute `nixos-firn-managed`. It's for
+  reading only; who is owned is recorded in Authentik's database, schema
+  `firn`.
+- **Deleting a declared person or group is refused** in the UI (through
+  firn's nginx; it guards against a click, not against an admin with the
+  API). Deleted another way, they come back: a person with the same ID, no
+  password, and still deactivated if they were; a group without the members
+  config doesn't declare.
+
+### Someone who already exists
+
+Declaring an account that exists takes it over only if the ID and everything
+else declared, groups included, already match. Otherwise that person is
+skipped, the differences are listed, and nothing of theirs changes.
+`firn-users show <name>` prints an account as config. `firn-users list` shows
+everyone and who manages them.
+
+### Removing someone
+
+Take them out of config and they're disabled, which ends their sessions.
+Nothing else changes: groups, MFA and data stay.
+
+- **Declared again:** enabled, and config applies.
+- **Enabled by an admin instead:** theirs from then on, as they were.
+- **More than `maxUserRemovals` at once:** none is disabled, and the unit
+  fails.
+
+### Groups
+
+A declared group keeps its name and whether it makes its members admins
+(directly, or by being inside an admin group). Its other members are managed
+in Authentik. Making a group with members an admin group is refused while
+config doesn't declare all of them in it. A group removed
+from config is left as it is, admin rights included.
+
+`users` and `groups` can't be combined with `directorySource`.
+
 ## Users from the directory
 
 `directorySource.enable` syncs users and groups from LDAP into Authentik.
@@ -150,10 +226,6 @@ directory with `bindPasswordFile` as its password.
 - **Rebuilding someone's Authentik side:** `firn-authentik-reset-user
   <name>` on the host deletes it on purpose and resyncs. Same directory ID
   and password, so apps still know them; they set up MFA again.
-
-`users` declares Authentik-only users instead (service accounts, or a host
-without a directory), with an optional `passwordFile` that
-`authentik-user-password-setup` keeps in sync.
 
 ## User IDs apps see
 
@@ -357,9 +429,13 @@ Turn on `mfa.enforce` before going public.
 | `mfa.enforce` | `false` | Require a second factor on every login. |
 | `mfa.methods` | `[ "webauthn" "totp" ]` | Factors offered and accepted. |
 | `mfa.recoveryCodes` | `true` | Accept recovery codes. |
-| `users` | `{ }` | Authentik-only users, keyed by username. |
-| `users.<name>.email` | required | Email. |
-| `users.<name>.givenName` | `null` | Display name; defaults to the username. |
-| `users.<name>.type` | `"internal"` | `internal`, `external` or `service`. |
-| `users.<name>.passwordFile` | `null` | Runtime file with a password config owns. |
+| `users` | `{ }` | Declared people, keyed by username. |
+| `users.<name>.id` | required | Permanent ID, a lowercase UUID. |
+| `users.<name>.email` | `null` | Email; `null` leaves it alone. |
+| `users.<name>.displayName` | `null` | Display name; `null` leaves it alone. |
+| `users.<name>.groups` | `[ ]` | Every group they're in. |
+| `users.<name>.initialPasswordFile` | `null` | Runtime file with the first password. |
+| `groups` | `{ }` | Declared groups. |
+| `groups.<name>.admin` | `false` | Members are Authentik admins. |
+| `maxUserRemovals` | `5` | Most people disabled at once by removal from config. |
 | `blueprints` | `{ }` | Your own blueprints: Nix attrsets or YAML files. |

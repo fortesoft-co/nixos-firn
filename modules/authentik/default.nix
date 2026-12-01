@@ -69,12 +69,25 @@ let
     cfg.providerSecrets // mapAttrs (_: c: c.clientSecretFile) cfg.oidcClients;
   hasProviderSecrets = effectiveProviderSecrets != { };
   hasOidcClients = cfg.oidcClients != { };
-  # Fleet users: the module generates a users blueprint (existence only —
-  # username/email/type; passwords never live in it) and a password-sync
-  # oneshot (hashes+sets when differing). Any consumer module can append
-  # entries via attrsOf merge.
-  hasUsers = cfg.users != { };
-  hasUserPasswords = any (u: u.passwordFile != null) (attrValues cfg.users);
+  # People and groups: users.py applies them to Authentik, on every deploy
+  # and every few minutes. Always on (also with nothing declared, so that
+  # removing the last person disables them), except when the directory owns
+  # the people.
+  declaredPeople = !ds.enable;
+  hasDeclared = cfg.users != { } || cfg.groups != { };
+  usersConfig = pkgs.writeText "firn-users.json" (
+    builtins.toJSON {
+      users = mapAttrs (_: u: {
+        inherit (u) id email displayName;
+        groups = unique u.groups;
+        initialPassword = u.initialPasswordFile != null;
+      }) cfg.users;
+      groups = mapAttrs (_: g: { inherit (g) admin; }) cfg.groups;
+      maxRemovals = cfg.maxUserRemovals;
+    }
+  );
+  duplicates = l: attrNames (filterAttrs (_: v: length v > 1) (groupBy id l));
+  userValues = f: filter (v: v != null) (map f (attrValues cfg.users));
 
   # firn web provides the nginx backbone + the services.firn.web.vhosts map
   # the admin UI registers with. firn dns provides the internal zone the
@@ -90,22 +103,25 @@ let
   directoryDeclared = options.services ? firn.directory;
   hasDirectory = directoryDeclared && config.services.firn.directory.enable;
 
-  # Directory groups that apps are limited to. The blueprints bind them by
+  # Declared groups that apps are limited to. The blueprints bind them by
   # name and fail whole when one is missing, and a group just declared only
-  # arrives with the next directory sync; authentik-gate-groups applies them
-  # again then, rather than at Authentik's hourly look. (Creating the groups
-  # ahead of the sync doesn't work: the LDAP source won't take over a group
-  # it didn't make.)
+  # arrives with firn-users, or the next directory sync;
+  # authentik-gate-groups applies them again then, rather than at Authentik's
+  # hourly look. (Creating the groups ahead of the sync doesn't work: the
+  # LDAP source won't take over a group it didn't make.)
   gateGroups =
-    if ds.enable && hasDirectory then
-      filter (g: config.services.firn.directory.groups ? ${g}) (
+    filter
+      (
+        g:
+        if ds.enable then hasDirectory && config.services.firn.directory.groups ? ${g} else cfg.groups ? ${g}
+      )
+      (
         unique (
           concatMap (c: c.groups) (attrValues cfg.oidcClients)
           ++ concatMap (a: a.groups) (attrValues cfg.apps)
         )
-      )
-    else
-      [ ];
+      );
+  groupsUnit = if ds.enable then "authentik-directory-source-setup.service" else "firn-users.service";
   gateBlueprints =
     optional (any (c: c.groups != [ ]) (attrValues cfg.oidcClients)) "firn-oidc-clients.yaml"
     ++ optional (any (a: a.groups != [ ]) (attrValues cfg.apps)) "firn-proxy-apps.yaml";
@@ -258,16 +274,14 @@ let
     };
   };
 
-  # Delete guard (directory source on): a DELETE of a user that came from
-  # the directory is refused with a message the admin UI shows; the
-  # directory decides who exists (remove people there, deactivate them here,
-  # or firn-authentik-reset-user to rebuild their Authentik side). nginx asks
-  # firn-authentik-delete-check first; other methods on the path pass at
-  # once. Not a security boundary: the API port and `ak shell` on the host
-  # skip nginx. It catches the admin-UI click.
+  # Delete guard: a DELETE of a user or group config owns (with the directory
+  # source on: of a user that came from the directory) is refused with a
+  # message the admin UI shows. nginx asks firn-authentik-delete-check first;
+  # other methods on the path pass at once. Not a security boundary: the API
+  # port and `ak shell` on the host skip nginx. It catches the admin-UI click.
   deleteCheckSocket = "/run/firn-authentik/delete-check.sock";
-  deleteGuardLocations = optionalAttrs ds.enable {
-    "~ ^/api/v3/core/users/[0-9]+/$" = {
+  deleteGuardLocations = optionalAttrs (ds.enable || hasDeclared) {
+    "~ ^/api/v3/core/(users/[0-9]+|groups/[0-9a-fA-F-]+)/$" = {
       proxyPass = "http://127.0.0.1:9000";
       recommendedProxySettings = true;
       extraConfig = ''
@@ -289,10 +303,15 @@ let
     "@firn_user_delete_refused" = {
       extraConfig = ''
         default_type application/json;
-        return 403 '{"detail": "This user comes from the directory. Remove them there (lldap) and they leave Authentik too; to lock them out, deactivate them here; to rebuild their Authentik side, run firn-authentik-reset-user on the host."}';
+        return 403 '{"detail": "${deleteRefusal}"}';
       '';
     };
   };
+  deleteRefusal =
+    if ds.enable then
+      "This user comes from the directory. Remove them there (lldap) and they leave Authentik too; to lock them out, deactivate them here; to rebuild their Authentik side, run firn-authentik-reset-user on the host."
+    else
+      "Declared in the NixOS configuration, so it cannot be deleted here. Remove it there first; to lock a person out, deactivate them here.";
 
   # The public login vhost: the admin vhost made public on firn web (TLS,
   # local record, tunnel ingress, client address from the tunnel's header),
@@ -796,47 +815,6 @@ else:
 '
   '';
 
-  # Generates the shell script to set one fleet user's password (`manage.py
-  # shell` in a transient unit as the authentik user). Poll-waits for the
-  # user (the users blueprint applies via the worker asynchronously after
-  # boot), then hashes+sets ONLY when the stored hash doesn't match the
-  # declared password — set_password rehashes, and a rehash invalidates
-  # other sessions, which is why this writes unconditionally.
-  mkUserPasswordSetup = name: secretPath: ''
-    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect \
-      ${concatStringsSep " \\\n      " akOptions} \
-      --setenv USER_NAME="${name}" \
-      --property LoadCredential=secret:${secretPath} \
-      --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c '
-import os
-import time
-from authentik.core.models import User
-
-name = os.environ["USER_NAME"]
-secret = open(os.environ["CREDENTIALS_DIRECTORY"] + "/secret").read().rstrip("\n")
-
-user = None
-for _ in range(90):
-    user = User.objects.filter(username=name).first()
-    if user is not None:
-        break
-    time.sleep(2)
-
-if user is None:
-    raise SystemExit(
-        f"User {name!r} did not exist after 180s (users blueprint not applied?)"
-    )
-
-if user.check_password(secret):
-    print(f"user {name}: password already in sync")
-else:
-    user.set_password(secret)
-    user.save(update_fields=["password"])
-    print(f"user {name}: password set")
-'
-  '';
-
   # Stores the directory source's bind password (from a credential) once the
   # blueprint has created the source, records the directory connection of
   # users linked by username (directory-adopt.py), then queues a sync so
@@ -941,8 +919,8 @@ print(f"source {slug}: sync queued")
       2>&1 | ${pkgs.coreutils}/bin/cat
   '';
 
-  # The delete check's instances run as the Authentik server does: its
-  # serviceConfig, minus what makes it the server.
+  # For units that run as the Authentik server does: its serviceConfig, minus
+  # what makes it the server.
   akServiceProperties = removeAttrs config.systemd.services.authentik.serviceConfig [
     "ExecStart"
     "ExecStartPre"
@@ -950,6 +928,38 @@ print(f"source {slug}: sync queued")
     "RestartSec"
     "WorkingDirectory"
   ];
+
+  # A Python file inside Authentik (`manage.py shell`), as an ExecStart.
+  akPython =
+    file:
+    pkgs.writeShellScript "authentik-python" ''
+      exec ${managePy} shell -c 'exec(compile(open("${file}").read(), "${baseNameOf file}", "exec"), {"__name__": "firn"})'
+    '';
+
+  usersCommand = pkgs.writeShellScriptBin "firn-users" ''
+    set -euo pipefail
+    usage() {
+      cat >&2 <<'EOF'
+    usage: firn-users list             people: who owns them, and whether they're active
+           firn-users show <user>      print someone as a services.firn.authentik.users entry
+           firn-users unlock <user>    undo a deactivation, whoever did it
+    EOF
+      exit 2
+    }
+    action=''${1:-}
+    case "$action" in
+      list) [ $# -eq 1 ] || usage ;;
+      show|unlock) [ $# -eq 2 ] || usage ;;
+      *) usage ;;
+    esac
+    [ "$(${pkgs.coreutils}/bin/id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
+    ${config.systemd.package}/bin/systemd-run --wait --pipe --collect --quiet \
+      ${concatStringsSep " \\\n      " akOptions} \
+      --setenv FIRN_ACTION="$action" \
+      --setenv FIRN_USER="''${2:-}" \
+      --working-directory /var/lib/authentik \
+      -- ${akPython ./users-cli.py} 2>/dev/null | ${pkgs.gnused}/bin/sed -n 's/^FIRN //p'
+  '';
 
   resetUser = pkgs.writeShellScriptBin "firn-authentik-reset-user" ''
     set -euo pipefail
@@ -1319,47 +1329,80 @@ in
       };
     })
 
-    # ── Fleet users: blueprint + password sync ──────────────────────────────
-    # The users blueprint goes through the ATTRSET branch of cfg.blueprints
-    # (settingsFormat-rendered, stable filename — no !KeyOf-style tags hold
-    # here because existence-only entries never need cross-entry pk refs).
-    # The password oneshot runs after the worker and uses check_password to
-    # skip no-op rehashes.
-    (mkIf hasUsers {
-      services.firn.authentik.blueprints."firn-users" = {
-        version = 1;
-        metadata.name = "firn-users";
-        metadata.labels."blueprints.goauthentik.io/instantiate" = "true";
-        entries = flatten (mapAttrsToList (name: u: [{
-          model = "authentik_core.user";
-          identifiers.username = name;
-          state = "present";
-          attrs = {
-            name = if u.givenName != null then u.givenName else name;
-            email = u.email;
-            type = u.type;
-            path = "users";
-          };
-        }]) config.services.firn.authentik.users);
-      };
-
-      systemd.services.authentik-user-password-setup = mkIf hasUserPasswords {
-        description = "Sync declarative authentik user passwords from secret files";
-        after = [ "authentik-migrate.service" "authentik-worker.service" ];
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          TimeoutStartSec = 300;
-        };
-        path = [ pkgs.coreutils ];
-        script = concatStringsSep "\n" (
-          flatten (mapAttrsToList (name: u:
-            optional (u.passwordFile != null) (
-              mkUserPasswordSetup name u.passwordFile
-            )
-          ) cfg.users)
+    # ── People and groups ───────────────────────────────────────────────────
+    {
+      assertions =
+        [
+          {
+            assertion = !(ds.enable && hasDeclared);
+            message = "services.firn.authentik.users and .groups can't be used with directorySource.enable: declare people and groups in one place.";
+          }
+          {
+            assertion = duplicates (userValues (u: u.id)) == [ ];
+            message = "services.firn.authentik.users: the same id is declared twice: ${concatStringsSep ", " (duplicates (userValues (u: u.id)))}. Every person needs their own (make one with `uuidgen`).";
+          }
+          {
+            assertion = duplicates (userValues (u: mapNullable toLower u.email)) == [ ];
+            message = "services.firn.authentik.users: the same email is declared twice: ${concatStringsSep ", " (duplicates (userValues (u: mapNullable toLower u.email)))}.";
+          }
+          {
+            assertion = duplicates (map toLower (attrNames cfg.users)) == [ ];
+            message = "services.firn.authentik.users: usernames that differ only in case: ${concatStringsSep ", " (duplicates (map toLower (attrNames cfg.users)))}.";
+          }
+          {
+            assertion = !(cfg.groups ? "authentik Admins");
+            message = "services.firn.authentik.groups: \"authentik Admins\" is Authentik's own group; people can be put in it without declaring it.";
+          }
+        ]
+        ++ flatten (
+          mapAttrsToList (name: u: [
+            {
+              assertion = u.id != null;
+              message = "services.firn.authentik.users.${name}.id is missing. Make one with `uuidgen` and keep it forever; for someone who already exists, `firn-users show ${name}` on the server prints theirs.";
+            }
+            {
+              assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]{0,149}" name != null;
+              message = "services.firn.authentik.users: ${name} isn't a usable username (letters, digits, dots, dashes and underscores, starting with a letter or digit).";
+            }
+            {
+              assertion = !(elem (toLower name) [ "akadmin" "authentik" ]) && !(hasPrefix "ak-" (toLower name));
+              message = "services.firn.authentik.users: ${name} is reserved for Authentik's own accounts.";
+            }
+            {
+              assertion = all (g: cfg.groups ? ${g} || g == "authentik Admins") u.groups;
+              message = "services.firn.authentik.users.${name}.groups: ${
+                concatStringsSep ", " (filter (g: !(cfg.groups ? ${g} || g == "authentik Admins")) u.groups)
+              } not declared in services.firn.authentik.groups.";
+            }
+          ]) cfg.users
         );
+    }
+    (mkIf declaredPeople {
+      environment.systemPackages = [ usersCommand ];
+      systemd.services.firn-users = {
+        description = "Apply the declared people and groups to Authentik";
+        after = [ "authentik-migrate.service" ];
+        wants = [ "authentik-migrate.service" ];
+        # Not RemainAfterExit: the timer starts it too, and every switch does
+        # through multi-user.target.
+        wantedBy = [ "multi-user.target" ];
+        environment.FIRN_USERS = usersConfig;
+        serviceConfig = akServiceProperties // {
+          Type = "oneshot";
+          ExecStart = akPython ./users.py;
+          WorkingDirectory = "/var/lib/authentik";
+          TimeoutStartSec = 300;
+          LoadCredential = toList (akServiceProperties.LoadCredential or [ ]) ++ mapAttrsToList (
+            name: u: "user-${name}:${u.initialPasswordFile}"
+          ) (filterAttrs (_: u: u.initialPasswordFile != null) cfg.users);
+        };
+      };
+      systemd.timers.firn-users = mkIf hasDeclared {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitInactiveSec = "5min";
+        };
       };
     })
 
@@ -1514,21 +1557,20 @@ in
       };
     })
 
-    # ── Directory source: groups apps are limited to ────────────────────────
-    # The sync queued by the setup unit brings them in.
+    # ── Groups apps are limited to ──────────────────────────────────────────
     (mkIf (gateGroups != [ ]) {
       systemd.services.authentik-gate-groups = {
-        description = "Apply the apps limited to directory groups once the groups are synced";
+        description = "Apply the apps limited to groups once the groups exist";
         after = [
           "authentik-migrate.service"
           "authentik-worker.service"
-          "authentik-directory-source-setup.service"
+          groupsUnit
         ];
         # In the same start job, so a switch can't start this one first.
         wants = [
           "authentik-migrate.service"
           "authentik-worker.service"
-          "authentik-directory-source-setup.service"
+          groupsUnit
         ];
         wantedBy = [ "multi-user.target" ];
         restartTriggers = [ blueprintsDir ];
@@ -1567,9 +1609,9 @@ in
       };
     })
 
-    # ── Directory source: delete guard and reset command ────────────────────
+    # ── Delete guard, and the directory's reset command ─────────────────────
     (mkIf ds.enable { environment.systemPackages = [ resetUser ]; })
-    (mkIf (ds.enable && hasLocalweb) {
+    (mkIf ((ds.enable || hasDeclared) && hasLocalweb) {
       systemd.sockets.firn-authentik-delete-check = {
         description = "Authentik user-deletion check for nginx";
         wantedBy = [ "sockets.target" ];
@@ -1585,8 +1627,11 @@ in
       systemd.services."firn-authentik-delete-check@" = {
         description = "Check an Authentik user deletion";
         after = [ "authentik.service" ];
+        environment = optionalAttrs ds.enable { SOURCE_SLUG = ds.slug; };
         serviceConfig = akServiceProperties // {
-          ExecStart = "${pkgs.python3}/bin/python3 -I ${./delete-check.py} ${managePy} ${./delete-check-query.py} ${ds.slug}";
+          ExecStart = "${pkgs.python3}/bin/python3 -I ${./delete-check.py} ${managePy} ${
+            if ds.enable then ./delete-check-query.py else ./delete-check-declared.py
+          }";
           WorkingDirectory = "/var/lib/authentik";
           StandardInput = "socket";
           StandardOutput = "socket";

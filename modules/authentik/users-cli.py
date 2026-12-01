@@ -1,0 +1,75 @@
+# The firn-users command, inside `manage.py shell`. FIRN_ACTION: list, show
+# or unlock; FIRN_USER: the username for the last two. Lines for the person
+# at the terminal start with "FIRN ".
+import json
+import os
+import re
+
+from django.db import connection, transaction
+
+from authentik.core.models import User, UserTypes
+
+action, name = os.environ["FIRN_ACTION"], os.environ.get("FIRN_USER", "")
+
+
+def say(text=""):
+    print(f"FIRN {text}", flush=True)
+
+
+def fail(text):
+    say(text)
+    raise SystemExit(1)
+
+
+def states():
+    with connection.cursor() as c:
+        c.execute("select to_regclass('firn.person') is not null")
+        if not c.fetchone()[0]:
+            return {}
+        c.execute("select user_uuid, state from firn.person")
+        return dict(c.fetchall())
+
+
+def nix(value):
+    return json.dumps(value, ensure_ascii=False).replace("${", "\\${")
+
+
+def named():
+    user = User.objects.filter(username=name).first()
+    if user is None:
+        fail(f"no user {name}")
+    return user
+
+
+if action == "list":
+    owned = states()
+    for user in User.objects.filter(type__in=(UserTypes.INTERNAL, UserTypes.EXTERNAL)).order_by("username"):
+        what = {"managed": "config", "removed": "removed from config"}.get(owned.get(user.uuid), "Authentik")
+        say(f"{user.username}\t{what}\t{'active' if user.is_active else 'disabled'}\t{user.attributes.get('upn', 'no ID')}")
+elif action == "show":
+    user = named()
+    if not user.attributes.get("upn"):
+        fail(
+            f"{name} has no permanent ID, which declared people need. Apps know them by an ID Authentik"
+            " made up; with a permanent one, apps that know people by ID see a new person. To give them"
+            f' one, set the attribute "upn" to a new UUID on them in Authentik, then run this again.'
+        )
+    key = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_'-]*", name) else nix(name)
+    say(f"services.firn.authentik.users.{key} = {{")
+    say(f"  id = {nix(user.attributes['upn'])};")
+    if user.email:
+        say(f"  email = {nix(user.email)};")
+    say(f"  displayName = {nix(user.name)};")
+    groups = " ".join(nix(g) for g in sorted(user.groups.values_list("name", flat=True)))
+    say(f"  groups = [ {groups} ];" if groups else "  groups = [ ];")
+    say("};")
+elif action == "unlock":
+    with transaction.atomic():
+        user = named()
+        if user.is_active:
+            fail(f"{name} isn't locked")
+        if states().get(user.uuid) == "removed":
+            say(f"{name} was removed from config: unlocked, they're managed in Authentik from now on")
+        user.is_active = True
+        user.save()
+    say(f"{name} unlocked")
