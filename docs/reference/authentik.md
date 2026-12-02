@@ -13,6 +13,7 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [enrollment](#enrollment) | 7 | 0 |
 | [forward-auth](#forward-auth) | 6 | 0 |
 | [gate-groups](#gate-groups) | 0 | 1 |
+| [joining](#joining) | 7 | 2 |
 | [mfa](#mfa) | 3 | 0 |
 | [oidc](#oidc) | 8 | 1 |
 | [outposts](#outposts) | 8 | 1 |
@@ -395,6 +396,88 @@ under a domain. `proxy`: the outpost serves the app itself, from
 [`modules/authentik/gate-groups/default.nix`](../../modules/authentik/gate-groups/default.nix)
 
 Makes `authentik-gate-groups.service`.
+
+## joining
+
+[`modules/authentik/joining/default.nix`](../../modules/authentik/joining/default.nix)
+
+Makes `firn-joining.service`, `firn-joining.timer`.
+
+### `joining.inviteDays`
+
+Longest an invitation stays valid. One made longer, or not single
+use, is changed to this within minutes, and refused if it's used
+before then.
+
+- Type: positive integer, meaning >0
+- Default: `14`
+
+### `joining.minPasswordLength`
+
+Shortest password someone joining may choose.
+
+- Type: positive integer, meaning >0
+- Default: `12`
+
+### `joining.mode`
+
+How people get an account, besides being declared in `users`:
+
+- `invite`: Authentik admins, and people in the group `inviters`,
+  create invitations in the admin interface (Directory → Invitations,
+  flow `slug`) and send the link. Each works once, for at most
+  `inviteDays`. Following it, the person picks a username, name,
+  email and password, gets a permanent ID, and joins `members` and the
+  invitation's groups (only from `offeredGroups`). With MFA enforced
+  they set up a second factor right away.
+- `closed`: only admins add people. The join flow and every
+  invitation are removed.
+
+Either way, only `members` and Authentik admins can sign in: a
+declared person needs `members` in their groups (the build warns
+about one who doesn't).
+
+- Type: one of "closed", "invite"
+- Default: `"invite"`
+
+### `joining.notMemberMessage`
+
+Shown to someone outside `members` who signs in with the right password.
+
+- Type: string
+- Default: `"This account can't sign in yet. Ask an admin to let you in."`
+
+### `joining.offeredGroups`
+
+Groups an invitation may give, besides `members`: its fixed data
+`{"groups": ["git-users"]}`. Each must be declared in `groups`, and
+none may be an admin group. An invitation giving any other group, or
+setting anything but `username`, `name`, `email` and `groups`, is
+refused when it's used.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "git-users"
+  ]
+  ```
+
+### `joining.slug`
+
+Slug of the join flow: invitation links go to `/if/flow/<slug>/`.
+
+- Type: string
+- Default: `"join"`
+
+### `joining.title`
+
+Heading of the join flow.
+
+- Type: string
+- Default: `"Create your account"`
 
 ## mfa
 

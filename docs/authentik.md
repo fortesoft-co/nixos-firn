@@ -31,9 +31,10 @@ services.firn.authentik = {
 - [Apps with OIDC](#apps-with-oidc)
 - [Apps without a login](#apps-without-a-login)
 - [Declared people](#declared-people)
+- [Joining and signing in](#joining-and-signing-in)
 - [Users from the directory](#users-from-the-directory)
 - [User IDs apps see](#user-ids-apps-see)
-- [Inviting people](#inviting-people)
+- [Inviting people into the directory](#inviting-people-into-the-directory)
 - [MFA](#mfa)
 - [Going public](#going-public)
 - [Anything else](#anything-else)
@@ -236,6 +237,56 @@ Nothing is removed.
 
 `users` and `groups` can't be combined with `directorySource`.
 
+## Joining and signing in
+
+```nix
+services.firn.authentik = {
+  groups.git-users = { };
+  joining.offeredGroups = [ "git-users" ];   # what an invitation may give
+  users.alice.groups = [ "members" ];        # declared people who sign in
+};
+```
+
+For people in Authentik, not with `directorySource`. firn declares two
+groups, `members` and `inviters`.
+
+- **Only members sign in.** After the right password, anyone outside
+  `members` who isn't an Authentik admin is stopped, before MFA. Declared
+  people need `members` in their groups; the build warns about one who
+  doesn't. Taking someone out of `members` stops their sign-in without
+  locking the account.
+- **Invitations** (`joining.mode = "invite"`, the default). In the admin
+  interface, *Directory → Invitations*: pick the `join` flow, optionally
+  with fixed data `{"groups": ["git-users"]}`, and send the link. The person
+  picks a username, name, email and password (at least
+  `minPasswordLength` characters) and gets a permanent ID. They join
+  `members` and the invitation's groups. With MFA enforced they set up a
+  second factor before they're signed in. No email server needed.
+- **Who can invite.** Authentik admins, and people in `inviters`: the group
+  gives the right to see, make and delete invitations and nothing else.
+  firn sets that role's rights back if they're changed in Authentik.
+- **What an invitation can't do.** Give a group outside `offeredGroups`
+  (never an admin group), set anything but `username`, `name`, `email` and
+  `groups`, or outlive its inviter's right to invite. Each works once, for
+  at most `inviteDays` (14): one made otherwise is changed within minutes,
+  and refused if it's used before then. The form refuses usernames and
+  emails that are taken (in any case), declared or reserved, and
+  Authentik's own (`akadmin`, `ak-…`).
+- **Closed** (`joining.mode = "closed"`): only admins add people. The join
+  flow, every invitation and the inviters' rights are removed.
+
+Someone who joined is managed in Authentik. To have config own them,
+declare them with the ID `firn-users show <name>` prints.
+
+### Reset links
+
+For someone who forgot their password or lost their second factor: in the
+admin interface, open the person and *Create recovery link*, then send it
+to them. The link sets a new password, removes their second factors and,
+with MFA enforced, has them set up a new one before signing them in. A
+link works once; *Token duration* sets how long it's valid. Until an email
+server is set up, this is how people get back in.
+
 ## Users from the directory
 
 `directorySource.enable` syncs users and groups from LDAP into Authentik.
@@ -285,7 +336,7 @@ from the directory before the sync switches anyone over and refreshed every
 10 minutes. [accounts](accounts.md) watches it and links each account to
 its new ID, keeping the old one, so nobody's sign-in breaks in the switch.
 
-## Inviting people
+## Inviting people into the directory
 
 ```nix
 services.firn.authentik.enrollment = {

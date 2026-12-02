@@ -34,6 +34,7 @@ let
         inherit (u) builtIn;
       }) cfg.users;
       reserved = cfg.reservedUsernames;
+      inherit (cfg) ownRoles;
       groups = mapAttrs (_: g: { inherit (g) admin; }) cfg.groups;
       maxRemovals = cfg.maxUserRemovals;
     }
@@ -172,6 +173,14 @@ in
         reports any account outside config that has one, and they can't be
         declared in `users`.
       '';
+    };
+
+    # Roles firn gives (joining's inviters), not reported as given in
+    # Authentik.
+    ownRoles = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      internal = true;
     };
 
     maxUserRemovals = mkOption {

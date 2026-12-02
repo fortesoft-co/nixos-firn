@@ -508,6 +508,8 @@ def rights():
         return RoleModelPermission.objects.filter(role=role).exists() or RoleObjectPermission.objects.filter(role=role).exists()
 
     def label(role):
+        if role.name in cfg["ownRoles"]:
+            return None
         if role.name.startswith((MANAGED_ROLE_PREFIX_USER, MANAGED_ROLE_PREFIX_GROUP)):
             return "permissions given directly" if grants(role) else None
         return f'role "{role.name}"'

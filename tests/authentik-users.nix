@@ -41,9 +41,13 @@ let
     ];
     initialPasswordFile = "/run/test-secrets/alice";
   };
+  # A member: signs in, with a session of his own.
   bob = {
     id = ids.bob;
-    groups = [ "readers" ];
+    groups = [
+      "members"
+      "readers"
+    ];
     initialPasswordFile = "/run/test-secrets/bob";
   };
   dave = {
@@ -265,7 +269,8 @@ pkgs.testers.runNixOSTest {
         out = machine.succeed(f"""{curl} -d '{json.dumps({"component": "ak-stage-identification", "uid_field": name})}' '{flow}'""")
         if json.loads(out)["component"] == "ak-stage-password":
           out = machine.succeed(f"""{curl} -d '{json.dumps({"component": "ak-stage-password", "password": password})}' '{flow}'""")
-        return "xak-flow-redirect" in out
+        # Right password: signed in, or stopped after it for not being a member.
+        return "xak-flow-redirect" in out or "can't sign in yet" in out
 
       def session(path, jar="/tmp/jar"):
           return machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' -b {jar} '{api}{path}'")
@@ -308,7 +313,7 @@ pkgs.testers.runNixOSTest {
         assert a["attributes"]["goauthentik.io/user/can-change-username"] is False, a
         assert a["attributes"]["goauthentik.io/user/can-change-email"] is False, a
         assert "goauthentik.io/user/can-change-email" not in b["attributes"], b
-        assert groups("alice") == ["ops", "readers"] and groups("bob") == ["readers"]
+        assert groups("alice") == ["ops", "readers"] and groups("bob") == ["members", "readers"]
         assert a["is_superuser"] and not b["is_superuser"], a
         assert group("ops")["is_superuser"] and not group("readers")["is_superuser"]
         assert password_ok("alice", "alice-initial-pw-1")
@@ -457,7 +462,7 @@ pkgs.testers.runNixOSTest {
         call("DELETE", f"/core/groups/{group('readers')['pk']}/")
         out = apply()
         assert "group readers: was deleted, recreated" in out, out
-        assert groups("bob") == ["readers"] and groups("eve") == []
+        assert groups("bob") == ["members", "readers"] and groups("eve") == []
 
       with subtest("an ID can't be given to a second person"):
         assert call("PATCH", f"/core/users/{user('eve')['pk']}/", {"attributes": {"upn": ids["bob"]}}, code=True) == "400"
@@ -496,7 +501,7 @@ pkgs.testers.runNixOSTest {
         out = apply()
         assert "recreated with the same ID and no password" in out, out
         b = user("bob")
-        assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["readers"], b
+        assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["members", "readers"], b
         assert not b["is_active"]
         machine.succeed("firn-users unlock bob")
         assert not password_ok("bob", "bob-initial-pw-1")

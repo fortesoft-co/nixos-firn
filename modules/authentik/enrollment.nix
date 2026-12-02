@@ -15,6 +15,11 @@ let
     q
     mkBlueprint
     metaApply
+    expressionPolicy
+    promptField
+    staticField
+    lateBinding
+    policyBinding
     ;
 
   ds = cfg.directorySource;
@@ -29,8 +34,6 @@ let
   # the account from the directory, like every other one.
   en = cfg.enrollment;
   dirEn = config.services.firn.directory.enrollment;
-
-  indentLines = n: s: concatMapStringsSep "\n" (l: if l == "" then "" else "${fixedWidthString n " " ""}${l}") (splitString "\n" s);
 
   # Python shared by the two policies: ask the directory, get its answer.
   enrollCall = ''
@@ -109,59 +112,6 @@ let
     return request.user.is_superuser or ak_is_group_member(request.user, name=${q en.accessGroup})
   '';
 
-  expressionPolicy = id: name: expr: [
-    "  - model: authentik_policies_expression.expressionpolicy"
-    "    id: ${id}"
-    "    identifiers:"
-    "      name: ${name}"
-    "    attrs:"
-    "      expression: |"
-    (indentLines 8 expr)
-  ];
-
-  promptField = id: key: label: type: order: extra: [
-    "  - model: authentik_stages_prompt.prompt"
-    "    id: ${id}"
-    "    identifiers:"
-    "      name: firn-enrollment-field-${id}"
-    "    attrs:"
-    "      field_key: ${key}"
-    "      label: ${q label}"
-    "      type: ${type}"
-    "      required: true"
-    "      placeholder: ${q label}"
-    "      placeholder_expression: false"
-    "      order: ${toString order}"
-  ] ++ extra;
-
-  staticField = id: text: promptField id id "Done" "static" 0 [
-    "      initial_value: ${q text}"
-  ];
-
-  # A stage binding whose policies run when the stage is reached (with the
-  # whole plan as context), not when the flow is planned.
-  lateBinding = id: target: stage: order: [
-    "  - model: authentik_flows.flowstagebinding"
-    "    id: ${id}"
-    "    identifiers:"
-    "      target: ${target}"
-    "      stage: ${stage}"
-    "      order: ${toString order}"
-    "    attrs:"
-    "      evaluate_on_plan: false"
-    "      re_evaluate_policies: true"
-  ];
-
-  policyBinding = target: policy: negate: [
-    "  - model: authentik_policies.policybinding"
-    "    identifiers:"
-    "      target: ${target}"
-    "      policy: ${policy}"
-    "      order: 0"
-    "    attrs:"
-    "      negate: ${boolToString negate}"
-  ];
-
   enrollmentBlueprint = mkBlueprint "firn-enrollment" (
     metaApply "Default - Authentication flow"
     ++ expressionPolicy "check" "firn-enrollment-check" enrollCheckExpression
@@ -170,13 +120,13 @@ let
       return bool(request.context.get("invitation_in_effect"))
     ''
     ++ expressionPolicy "access" "firn-access-group" accessExpression
-    ++ promptField "username" "username" "Username" "username" 0 [ ]
-    ++ promptField "name" "name" "Name" "text" 1 [ ]
-    ++ promptField "email" "email" "Email" "email" 2 [ ]
-    ++ promptField "password" "password" "Password" "password" 3 [ ]
-    ++ promptField "password-repeat" "password_repeat" "Password (repeat)" "password" 4 [ ]
-    ++ staticField "done-active" "Your account is ready. Continue to sign in."
-    ++ staticField "done-pending" "Thanks! Your account is waiting for approval; you can sign in once it's approved."
+    ++ promptField "firn-enrollment-field" "username" "username" "Username" "username" 0 [ ]
+    ++ promptField "firn-enrollment-field" "name" "name" "Name" "text" 1 [ ]
+    ++ promptField "firn-enrollment-field" "email" "email" "Email" "email" 2 [ ]
+    ++ promptField "firn-enrollment-field" "password" "password" "Password" "password" 3 [ ]
+    ++ promptField "firn-enrollment-field" "password-repeat" "password_repeat" "Password (repeat)" "password" 4 [ ]
+    ++ staticField "firn-enrollment-field" "done-active" "Your account is ready. Continue to sign in."
+    ++ staticField "firn-enrollment-field" "done-pending" "Thanks! Your account is waiting for approval; you can sign in once it's approved."
     ++ [
       "  - model: authentik_stages_invitation.invitationstage"
       "    id: invitation"

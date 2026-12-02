@@ -170,6 +170,15 @@ pkgs.testers.runNixOSTest {
           {api} -d '{{"username":"plain","name":"Plain","is_active":true}}' http://127.0.0.1:9000/api/v3/core/users/ > /tmp/user.json
           {api} -d '{{"password":"plain-password-1"}}' http://127.0.0.1:9000/api/v3/core/users/$(jq .pk /tmp/user.json)/set_password/
         """)
+        # Only members sign in at all.
+        machine.wait_until_succeeds(
+            "curl -sf -H 'Authorization: Bearer test-api-token-0123456789' 'http://127.0.0.1:9000/api/v3/core/groups/?name=members'"
+            " | jq -r '.results[0].pk' | grep -v null > /tmp/members",
+            timeout=300,
+        )
+        machine.succeed(f"""
+          {api} -d "$(jq -c '{{pk: .pk}}' /tmp/user.json)" http://127.0.0.1:9000/api/v3/core/groups/$(cat /tmp/members)/add_user/
+        """)
 
         def sign_in(user, password, host):
             return machine.succeed(

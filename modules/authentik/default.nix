@@ -35,6 +35,8 @@
     ./gate-groups
     ./directory-source
     ./enrollment.nix
+    ./joining
+    ./recovery.nix
     ../../lib/state-option.nix
     ../tunnel
   ];

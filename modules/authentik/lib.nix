@@ -110,6 +110,64 @@ let
     "      required: true"
   ];
 
+  indentLines = n: s: concatMapStringsSep "\n" (l: if l == "" then "" else "${fixedWidthString n " " ""}${l}") (splitString "\n" s);
+
+  # An expression policy: Python Authentik runs as a function body.
+  expressionPolicy = id: name: expr: [
+    "  - model: authentik_policies_expression.expressionpolicy"
+    "    id: ${id}"
+    "    identifiers:"
+    "      name: ${name}"
+    "    attrs:"
+    "      expression: |"
+    (indentLines 8 expr)
+  ];
+
+  # A form field; its name is "<prefix>-<id>".
+  promptField = prefix: id: key: label: type: order: extra: [
+    "  - model: authentik_stages_prompt.prompt"
+    "    id: ${id}"
+    "    identifiers:"
+    "      name: ${prefix}-${id}"
+    "    attrs:"
+    "      field_key: ${key}"
+    "      label: ${q label}"
+    "      type: ${type}"
+    "      required: true"
+    "      placeholder: ${q label}"
+    "      placeholder_expression: false"
+    "      order: ${toString order}"
+  ] ++ extra;
+
+  staticField = prefix: id: text: promptField prefix id id "Done" "static" 0 [
+    "      initial_value: ${q text}"
+  ];
+
+  # A stage binding whose policies run when the stage is reached (with the
+  # whole plan as context), not when the flow is planned.
+  lateBinding = id: target: stage: order: [
+    "  - model: authentik_flows.flowstagebinding"
+    "    id: ${id}"
+    "    identifiers:"
+    "      target: ${target}"
+    "      stage: ${stage}"
+    "      order: ${toString order}"
+    "    attrs:"
+    "      evaluate_on_plan: false"
+    "      re_evaluate_policies: true"
+  ];
+
+  policyBinding = target: policy: negate: [
+    "  - model: authentik_policies.policybinding"
+    "    identifiers:"
+    "      target: ${target}"
+    "      policy: ${policy}"
+    "      order: 0"
+    "    attrs:"
+    "      negate: ${boolToString negate}"
+  ];
+
+
   # Properties from the authentik service's serviceConfig, passed to
   # `systemd-run` so the outpost-setup oneshot can run `manage.py shell` in
   # the same context as the authentik server (same user, env, state dir).
@@ -187,6 +245,11 @@ in
     q
     mkBlueprint
     metaApply
+    expressionPolicy
+    promptField
+    staticField
+    lateBinding
+    policyBinding
     akOptions
     managePy
     akServiceProperties

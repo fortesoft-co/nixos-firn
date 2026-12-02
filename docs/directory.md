@@ -84,7 +84,7 @@ uses them to block people who left a group.
 ## Enrollment endpoint
 
 `enrollment.enable` opens a local socket through which a sign-up front end
-creates directory accounts. [authentik](authentik.md#inviting-people) turns
+creates directory accounts. [authentik](authentik.md#inviting-people-into-the-directory) turns
 it on for you when its own enrollment is on; you only set it directly to
 build a different front end.
 

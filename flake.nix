@@ -89,6 +89,7 @@
           authentik-directory = import ./tests/authentik-directory.nix { inherit pkgs self; };
           authentik-oidc = import ./tests/authentik-oidc.nix { inherit pkgs self; };
           authentik-users = import ./tests/authentik-users.nix { inherit pkgs self; };
+          authentik-joining = import ./tests/authentik-joining.nix { inherit pkgs self; };
           authentik-upgrade = import ./tests/authentik-upgrade.nix {
             inherit pkgs self;
             previous = authentik-nix-previous;
