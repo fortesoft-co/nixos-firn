@@ -46,16 +46,10 @@ in
         }
       '';
       description = ''
-        Secrets injected as environment variables at runtime. Each attribute
-        maps an env var name (as authentik expects it, e.g.
-        AUTHENTIK_SECRET_KEY, AUTHENTIK_EMAIL__PASSWORD) to the runtime path
-        of a file holding the raw value, from any secrets tool (agenix,
-        sops-nix, ...). The module assembles them into a single root-only
-        environment file consumed by services.authentik.environmentFile, so
-        the values never reach the Nix store.
-
-        AUTHENTIK_SECRET_KEY is mandatory (authentik won't start without it);
-        generate one with `openssl rand -base64 60`.
+        Secret environment variables for Authentik, keyed by variable name: a file
+        each, holding the bare value, read at runtime. They're put together in a
+        file only root can read, never in the Nix store. `AUTHENTIK_SECRET_KEY` is
+        required (`openssl rand -base64 60` makes one).
       '';
     };
 
@@ -63,10 +57,8 @@ in
       type = types.nullOr secretPath;
       default = null;
       description = ''
-        Path to a pre-existing environment file (systemd EnvironmentFile format)
-        — the escape hatch for another secrets backend. Used only when
-        services.firn.authentik.secrets is empty (otherwise the module's assembled env file
-        is used). Provide AUTHENTIK_SECRET_KEY (and any other required vars) in it.
+        Your own environment file instead, for example from another secrets
+        tool. Used only when `secrets` is empty; it needs `AUTHENTIK_SECRET_KEY`.
       '';
     };
 
@@ -77,50 +69,39 @@ in
             type = types.nullOr types.str;
             default = null;
             description = ''
-              Email for the akadmin user, seeded on first start (while no admin
-              exists). Non-secret — stored in the Nix store. Set together with a
-              password to skip the /setup flow and pre-create the admin.
+              akadmin's email address. Not secret: it's in the Nix store.
             '';
           };
           passwordFile = mkOption {
             type = types.nullOr secretPath;
             default = null;
             description = ''
-              Runtime path to a file containing the plaintext akadmin password
-              (mapped to AUTHENTIK_BOOTSTRAP_PASSWORD, read only on first
-              start). Mutually exclusive with passwordHashFile. The value is
-              assembled into the root-only env file at runtime — never the
-              Nix store.
+              File with akadmin's password, read at the first start. Not together with
+              `passwordHashFile`.
             '';
           };
           passwordHashFile = mkOption {
             type = types.nullOr secretPath;
             default = null;
             description = ''
-              Runtime path to a file containing a pre-hashed akadmin password (the
-              value of AUTHENTIK_BOOTSTRAP_PASSWORD_HASH). Preferred over
-              passwordFile. Generate the hash with the upstream `ak` helper
-              (e.g. `ak hash_password`). Mutually exclusive with passwordFile.
+              File with a hash of akadmin's password, instead of the password
+              (`ak hash_password` makes one). Not together with `passwordFile`.
             '';
           };
           tokenFile = mkOption {
             type = types.nullOr secretPath;
             default = null;
             description = ''
-              Runtime path to a file containing an API token for akadmin
-              (AUTHENTIK_BOOTSTRAP_TOKEN), seeded on first start. Lets you drive
-              authentik via API/Terraform after bootstrap without a GUI login.
+              File with an API token for akadmin, created at the first start, so
+              scripts can use the API without signing in first.
             '';
           };
         };
       };
       default = { };
       description = ''
-        One-time bootstrap of the akadmin user (skips the /setup flow). Read by
-        authentik only on the first startup while no admin exists; afterwards
-        ignored (manage the admin via the UI/API/blueprints). For ongoing
-        declarative config (apps, providers, flows, outposts), use
-        services.firn.authentik.blueprints.
+        The first admin, `akadmin`, created at the first start while there's no
+        admin. Ignored after that: change the admin in Authentik.
       '';
     };
   };

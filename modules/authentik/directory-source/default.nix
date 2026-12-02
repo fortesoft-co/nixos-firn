@@ -223,8 +223,7 @@ in
       enable = mkEnableOption ''
         syncing users and groups from an LDAP directory. With
         services.firn.directory on the same host the connection is
-        configured for you, including Authentik's own bind account there
-      '';
+        configured for you, including Authentik's own bind account there'';
       name = mkOption {
         type = types.str;
         default = "Directory";

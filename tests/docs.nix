@@ -1,8 +1,8 @@
 # The docs keep up with the modules: every option appears, in backticks, in
 # its module's page (docs/<module>.md, docs/state.md for stateDir,
-# docs/tunnel.md for tunnelConfig), and
-# every relative link and #anchor in README.md and docs/ resolves, and
-# docs/reference is what the modules generate.
+# docs/tunnel.md for tunnelConfig) unless that page links to its generated
+# reference; every relative link and #anchor in README.md and docs/
+# resolves; and docs/reference is what the modules generate.
 # Evaluation only, no VM.
 { pkgs, self }:
 let

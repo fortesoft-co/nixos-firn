@@ -47,16 +47,12 @@ in
         }
       '';
       description = ''
-        Custom authentik blueprints, keyed by filename (without .yaml). Each
-        value is either a path to a YAML file or (preferred) a Nix attrset
-        rendered to YAML — so the config lives in Nix and is validated at build.
-        Blueprints are auto-discovered and applied on startup (and re-applied
-        periodically); use them to declaratively define applications, providers
-        (proxy/LDAP/OIDC), outposts, flows, users, groups, brands. The module
-        assembles these with the system blueprints into blueprints_dir. Each
-        blueprint needs
-          metadata.labels."blueprints.goauthentik.io/instantiate" = "true"
-        to auto-apply. Schema: https://goauthentik.io/blueprints/schema.json
+        Your own Authentik blueprints, keyed by file name (without `.yaml`). Each
+        is a Nix attribute set, written out as YAML, or a path to a YAML file.
+        Authentik applies them at start and again from time to time, alongside its
+        own. A blueprint applies itself only when its `metadata.labels` include
+        `blueprints.goauthentik.io/instantiate: "true"`. See Authentik's
+        [blueprint reference](https://docs.goauthentik.io/customize/blueprints/).
       '';
     };
 

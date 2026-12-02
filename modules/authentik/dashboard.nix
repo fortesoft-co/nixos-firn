@@ -79,18 +79,9 @@ in
             type = types.nullOr types.str;
             default = null;
             description = ''
-              server_name for the authentik admin UI nginx vhost. When null
-              and firn dns (services.firn.dns) is enabled, this defaults to
-              "auth" under the internal zone (auth.<internalDomain>) — so a
-              homelab running firn dns only needs services.firn.authentik.enable, no
-              explicit domain. Set explicitly to override the auto-derived
-              subdomain. Requires firn web on the host (the admin UI
-              is fronted by nginx on the shared port 80, not by upstream's
-              services.authentik.nginx, which this module leaves off). nginx
-              proxies to authentik's HTTP listener (loopback:9000) so the
-              external scheme is driven by X-Forwarded-Proto (http on port 80,
-              https if the vhost is later TLS-fronted) — see the adminVhost
-              comment in firn authentik.nix for why :9000 not :9443.
+              Local name for Authentik. `null` = `auth.<internalDomain>` when firn dns
+              runs on this host; otherwise there's no local name. With `publicDomain`
+              set to a different name, this one redirects there.
             '';
           };
 
@@ -98,10 +89,8 @@ in
             type = types.bool;
             default = false;
             description = ''
-              Serve the local admin UI vhost (dashboard.domain) over TLS
-              with an ACME certificate (services.firn.web.vhosts.<domain>.tls).
-              Recommended: it carries logins and OIDC traffic. The derived
-              services.firn.authentik.url follows the vhost's scheme.
+              Serve the local name (`domain`) over HTTPS, with a certificate from ACME.
+              Recommended: passwords and sign-ins to apps pass through it. `url` follows.
             '';
           };
 
@@ -110,35 +99,27 @@ in
             default = null;
             example = "auth.example.com";
             description = ''
-              Public name for Authentik's login, the same inside and out
-              (split horizon), e.g. auth.example.com:
+              Public name for Authentik, for example `auth.example.com`: reachable from
+              the internet through the tunnel, and directly from the LAN. Setting it:
 
-              - a TLS vhost for it on firn web (ACME, DNS-01);
-              - with firn dns on this host, a local record pointing it here,
-                so LAN clients never leave the LAN;
-              - a cloudflared ingress reaching that vhost over HTTPS;
-              - the local dashboard.domain redirects to it, so passkeys,
-                which are bound to one hostname, work everywhere;
-              - services.firn.authentik.url defaults to https://<it>.
+              - serves it with a certificate, and answers it locally when firn dns runs
+                on this host;
+              - adds the tunnel's route and its public DNS record;
+              - redirects `domain` to it, because passkeys only work on the name they
+                were made on;
+              - makes it the default `url`.
 
-              Requests that arrive through the tunnel (they carry
-              Cloudflare's CF-Connecting-IP header, which clients cannot
-              set) can't load the admin interface (/if/admin/); login, user
-              settings and app sign-ins work from anywhere. nginx takes the
-              client address from that header for Authentik's logs and
-              reputation checks. Pair it with services.firn.authentik.mfa.
+              The admin interface is refused to anyone coming through the tunnel. Signing
+              in, people's own settings and signing in to apps work from anywhere. Pair it
+              with `mfa.enforce`.
             '';
           };
         };
       };
       default = { };
       description = ''
-        Authentik's own admin web UI. Local access is automatic when
-        firn web + firn dns are on the host (an "auth" subdomain is
-        registered on port 80). nginx proxies to authentik's HTTP listener
-        (loopback:9000); the external scheme follows X-Forwarded-Proto. Public
-        access is via dashboard.publicDomain (cloudflared) — authentik's own
-        login gates the admin UI.
+        Where Authentik is reached: the login, people's own settings and the admin
+        interface, all on one name, served by firn web.
       '';
     };
 
@@ -147,11 +128,11 @@ in
       default = null;
       example = "https://auth.lan.example.com";
       description = ''
-        Base URL browsers and OIDC clients reach Authentik at, without a
-        trailing slash. Issuer and discovery URLs of oidcClients are built
-        from it: <url>/application/o/<slug>/. Defaults to
-        http(s)://<dashboard.domain> when the admin UI has a local domain,
-        https when that vhost has TLS.
+        The address browsers and apps reach Authentik at, without a trailing
+        slash. Apps' OIDC addresses are built from it:
+        `<url>/application/o/<slug>/`. Defaults to `https://<publicDomain>` when
+        that's set, otherwise to the local `domain` (`https` with `tls`). Needed
+        for `oidcClients` when neither is set.
       '';
     };
   };

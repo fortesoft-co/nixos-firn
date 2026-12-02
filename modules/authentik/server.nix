@@ -24,18 +24,17 @@ let
 in
 {
   options.services.firn.authentik = {
-    enable = mkEnableOption "Authentik identity provider";
+    enable = mkEnableOption "Authentik: its server, worker and database";
 
     settings = mkOption {
       type = types.attrs;
       default = { };
       description = ''
-        Freeform authentik config, rendered to /etc/authentik/config.yml and
-        deep-merged with the typed shorthands below (email, database). This is
-        the full escape hatch — any key from authentik's config reference can
-        be set here and never lags upstream. Typed shorthands are merged
-        underneath, so keys here win on leaf conflicts. Never put secrets here
-        (the Nix store is world-readable) — use services.firn.authentik.secrets.
+        Authentik's settings, written to its `config.yml`, for anything the other
+        options don't cover: see Authentik's
+        [configuration reference](https://docs.goauthentik.io/install-config/configuration/).
+        Wins over `email` and `database` where both set a value. In the Nix store,
+        so no secrets: those go in `secrets`.
       '';
     };
 
@@ -46,43 +45,52 @@ in
           host = mkOption {
             type = types.str;
             default = "localhost";
-            description = "SMTP host.";
+            description = ''
+              SMTP server.
+            '';
           };
           port = mkOption {
             type = types.port;
             default = 25;
-            description = "SMTP port.";
+            description = ''
+              SMTP port.
+            '';
           };
           username = mkOption {
             type = types.nullOr types.str;
             default = null;
             description = ''
-              SMTP username. The password is NOT set here — declare it via
-              services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD.
+              SMTP user name. The password goes in
+              `secrets.AUTHENTIK_EMAIL__PASSWORD`.
             '';
           };
           use_tls = mkOption {
             type = types.bool;
             default = false;
-            description = "Use STARTTLS for SMTP.";
+            description = ''
+              Switch to TLS after connecting (STARTTLS, usually port 587).
+            '';
           };
           use_ssl = mkOption {
             type = types.bool;
             default = false;
-            description = "Use implicit TLS (SMTPS) for SMTP.";
+            description = ''
+              Connect with TLS from the start (usually port 465).
+            '';
           };
           from = mkOption {
             type = types.str;
             default = "authentik@localhost";
-            description = "From address for authentik email.";
+            description = ''
+              Sender address.
+            '';
           };
         };
       };
       default = { };
       description = ''
-        Email shorthand → settings.email. The SMTP password is a secret —
-        declare it via services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD (the env
-        var authentik reads for the password).
+        Sending email, as in Authentik's `email` settings; other keys are passed on
+        as they are. The password goes in `secrets.AUTHENTIK_EMAIL__PASSWORD`.
       '';
     };
 
@@ -93,29 +101,25 @@ in
             type = types.bool;
             default = true;
             description = ''
-              Let this module provision a local postgresql database + user via
-              services.authentik.createDatabase. Set false to use an external
-              database (configure settings.postgresql yourself via
-              services.firn.authentik.settings). The local postgres data lives at
-              services.postgresql.dataDir (default /var/lib/postgresql) —
-              relocate it separately if you need it on an external drive; this
-              option does not manage the postgres data directory.
+              Create a local PostgreSQL database and user. `false` = use your own, set
+              in `settings.postgresql`. The local database lives in PostgreSQL's own data
+              directory, not in `stateDir`.
             '';
           };
         };
       };
       default = { };
-      description = "Database configuration shorthand.";
+      description = ''
+        Authentik's database.
+      '';
     };
 
     environment = mkOption {
       type = types.attrsOf types.str;
       default = { };
       description = ''
-        Non-secret environment variables for the authentik server/worker/migrate
-        (written to the Nix store — do NOT put secrets here). Applied via systemd
-        Environment, not the env file (which is secrets only). Bootstrap email
-        (AUTHENTIK_BOOTSTRAP_EMAIL) is added here automatically.
+        Environment variables for Authentik that aren't secret: they're in the
+        Nix store. Secrets go in `secrets`.
       '';
     };
 
@@ -128,12 +132,10 @@ in
           "/var/lib/authentik";
       defaultText = literalExpression ''"''${services.firn.stateDir}/authentik", or "/var/lib/authentik" when that is null'';
       description = ''
-        Where Authentik's files live (media, certificates; its database is
-        separate, see services.firn.authentik.database). Anything but
-        /var/lib/authentik is bind-mounted there, with a static authentik
-        user instead of upstream's DynamicUser; data already in
-        /var/lib/authentik (or /var/lib/private/authentik) is copied over
-        once. The parent must be mounted by the host.
+        Where Authentik keeps its files: uploaded media and certificates. Its
+        database is separate (see `database`). Anything other than
+        `/var/lib/authentik` is mounted there, and files already in the old place
+        are copied over once. The parent directory must be mounted by the host.
       '';
     };
   };

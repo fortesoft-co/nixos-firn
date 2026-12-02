@@ -39,56 +39,43 @@ in
       type = types.submodule {
         options = {
           proxy = {
-            enable = mkEnableOption "the authentik proxy outpost";
-            # The proxy outpost serves nginx auth_request forward auth for apps
-            # registered in services.firn.authentik.apps (the forward-auth wiring lands in
-            # a follow-up; enabling the outpost now makes it available).
+            enable = mkEnableOption "the proxy outpost, which checks sign-ins for `apps`";
             listenHTTP = mkOption {
               type = types.str;
               default = "127.0.0.1:9005";
               description = ''
-                Listen address for the proxy outpost HTTP server. nginx
-                auth_request subrequests hit this. The default binds IPv4
-                loopback — nginx (on the same host) reaches it; the browser
-                reaches it via the /outpost.goauthentik.io/ location on the
-                app vhost.
+                Address and port the proxy outpost listens on, for nginx on this host.
+                Browsers reach it through each app's own name.
               '';
             };
             tokenKeyFile = mkOption {
               type = types.nullOr secretPath;
               default = null;
               description = ''
-                Runtime path to a file containing the raw outpost token key. The
-                module auto-provisions the outpost + token in authentik's
-                database on every boot via an `ak shell` oneshot, setting the
-                token key to this value — no admin UI step needed and
-                reprovision-safe (the key comes from the file, not
-                auto-generated). Generate with e.g. `openssl rand -hex 32`
-                and keep it in your secrets tool. Required when
-                outposts.proxy.enable is true.
+                File with the proxy outpost's token, read at runtime (`openssl rand -hex
+                32` makes one). Required when the outpost is on. It's set as the outpost's
+                token in Authentik on every start, so it survives a rebuilt database.
               '';
             };
           };
           ldap = {
-            enable = mkEnableOption "the authentik LDAP outpost";
+            enable = mkEnableOption "the LDAP outpost, for apps that sign people in over LDAP";
             listen = mkOption {
               type = types.str;
               default = "0.0.0.0:3389";
               description = ''
-                Listen address for the LDAP outpost. Apps that sign people
-                in over LDAP bind here. The default 0.0.0.0:3389
-                exposes it on the LAN — gate it via firewall or bind loopback +
-                a tunnel for apps that don't run on this host. Port 3389 avoids
-                the privileged 389.
+                Address and port the LDAP outpost listens on. The default reaches the
+                LAN (see `openFirewall`); `127.0.0.1:3389` keeps it to apps on this
+                host.
               '';
             };
             tokenKeyFile = mkOption {
               type = types.nullOr secretPath;
               default = null;
               description = ''
-                Runtime path to a file containing the raw outpost token key. Same
-                convention as outposts.proxy.tokenKeyFile. Required when
-                outposts.ldap.enable is true.
+                File with the LDAP outpost's token, read at runtime (`openssl rand -hex
+                32` makes one). Required when the outpost is on. It's set as the outpost's
+                token in Authentik on every start, so it survives a rebuilt database.
               '';
             };
           };
@@ -96,13 +83,10 @@ in
       };
       default = { };
       description = ''
-        Authentik outposts. The proxy outpost serves nginx forward auth
-        (auth_request) for web apps; the LDAP outpost serves apps that
-        authenticate via LDAP. Each enabled outpost needs a token key —
-        declare it via outposts.<name>.tokenKeyFile (a runtime file holding
-        the raw key). The module auto-provisions the outpost + token in
-        authentik's database on every boot via an `ak shell` oneshot, so no
-        admin UI step is needed and the setup is reprovision-safe.
+        Authentik's outposts. The proxy outpost checks sign-ins for `apps`; the
+        LDAP outpost serves apps that can only sign people in over LDAP. Each is
+        registered in Authentik with its token on every start, so nothing needs
+        setting up in the admin interface.
       '';
     };
 
@@ -110,11 +94,7 @@ in
       type = types.bool;
       default = true;
       description = ''
-        Open the firewall for the LDAP outpost (3389) when it is enabled and
-        LAN-bound. The authentik server (9000/9443) binds loopback and is
-        fronted by firn web on port 80 (opened there), so no extra
-        firewall hole is needed for the admin UI. Disable if you tunnel
-        everything.
+        Open TCP port 3389 in the firewall when the LDAP outpost is on.
       '';
     };
   };

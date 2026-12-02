@@ -37,7 +37,7 @@ services.firn.authentik = {
 - [MFA](#mfa)
 - [Going public](#going-public)
 - [Anything else](#anything-else)
-- [Options](#options)
+- [All options](reference/authentik.md), by file, with the units each makes
 
 ## Setup and secrets
 
@@ -357,85 +357,6 @@ Turn on `mfa.enforce` before going public.
 
 ## Options
 
-| Option | Default | |
-|---|---|---|
-| `enable` | `false` | Run Authentik (server, worker, migrations). |
-| `settings` | `{ }` | Freeform `config.yml`, wins over the shorthands. No secrets. |
-| `email` | `{ }` | SMTP shorthand for `settings.email`; more keys are accepted as-is. |
-| `email.host` | `"localhost"` | SMTP host. |
-| `email.port` | `25` | SMTP port. |
-| `email.username` | `null` | SMTP user; the password goes in `secrets`. |
-| `email.use_tls` | `false` | STARTTLS. |
-| `email.use_ssl` | `false` | Implicit TLS. |
-| `email.from` | `"authentik@localhost"` | From address. |
-| `database` | `{ }` | Database shorthand. |
-| `database.create` | `true` | A local Postgres database and user; `false` = configure `settings.postgresql` yourself. |
-| `secrets` | `{ }` | Env var → runtime file. Needs `AUTHENTIK_SECRET_KEY`. |
-| `environment` | `{ }` | Non-secret env vars. |
-| `environmentFile` | `null` | Your own env file, used when `secrets` is empty. |
-| `stateDir` | `/var/lib/authentik` | Media and certificates; follows [`services.firn.stateDir`](state.md). |
-| `openFirewall` | `true` | Open 3389 when the LDAP outpost is on. |
-| `bootstrap` | `{ }` | akadmin, seeded on the first start. |
-| `bootstrap.email` | `null` | akadmin's email. |
-| `bootstrap.passwordFile` | `null` | akadmin's password. |
-| `bootstrap.passwordHashFile` | `null` | akadmin's password hash, instead. |
-| `bootstrap.tokenFile` | `null` | An API token for akadmin. |
-| `dashboard` | `{ }` | The admin UI and login. |
-| `dashboard.domain` | `auth.<internalDomain>` | Local vhost. |
-| `dashboard.tls` | `false` | Serve it over TLS. Recommended. |
-| `dashboard.publicDomain` | `null` | Public login name, through the tunnel (see above). |
-| `url` | from the dashboard | Base URL apps and browsers use, no trailing slash. |
-| `oidcClients` | `{ }` | OIDC applications, keyed by slug. |
-| `oidcClients.<name>.name` | the slug | Name in the launcher. |
-| `oidcClients.<name>.clientId` | the slug | Client ID. |
-| `oidcClients.<name>.clientSecretFile` | required | Runtime file with the secret; the app reads it too. |
-| `oidcClients.<name>.redirectUris` | required | Exact redirect URIs. |
-| `oidcClients.<name>.launchUrl` | `null` | What the launcher opens. |
-| `oidcClients.<name>.groups` | `[ ]` | Groups allowed; empty = everyone. |
-| `providerSecrets` | `{ }` | Provider name → runtime file with its client secret. |
-| `outposts` | `{ }` | Proxy and LDAP outposts. |
-| `outposts.proxy.enable` | `false` | Forward auth for `apps`. |
-| `outposts.proxy.listenHTTP` | `"127.0.0.1:9005"` | Where nginx reaches it. |
-| `outposts.proxy.tokenKeyFile` | `null` | Runtime file with its token; required when on. |
-| `outposts.ldap.enable` | `false` | LDAP for apps that can't do OIDC. |
-| `outposts.ldap.listen` | `"0.0.0.0:3389"` | LDAP listener (the LAN by default). |
-| `outposts.ldap.tokenKeyFile` | `null` | Runtime file with its token; required when on. |
-| `apps` | `{ }` | Forward-auth apps, keyed by name. Needs the proxy outpost. |
-| `apps.<name>.host` | required | The URL people use. Its vhost gets the gate. |
-| `apps.<name>.internalHost` | `null` | Backend, for `mode = "proxy"` only. |
-| `apps.<name>.mode` | `"forward_single"` | `forward_single`, `forward_domain` or `proxy`. |
-| `apps.<name>.metaLaunchUrl` | `null` | Launcher URL; defaults to `host`. |
-| `apps.<name>.groups` | `[ ]` | Groups allowed through the gate; empty = everyone. |
-| `directorySource.enable` | `false` | Sync users and groups from LDAP. |
-| `directorySource.name` | `"Directory"` | Source name in Authentik. |
-| `directorySource.slug` | `"directory"` | Source slug, its stable identifier. |
-| `directorySource.url` | the local directory | LDAP URI. |
-| `directorySource.baseDn` | the local directory's | Base DN. |
-| `directorySource.bindUser` | `"authentik"` | Account Authentik binds as; declared for you in the local directory. |
-| `directorySource.bindPasswordFile` | required | Runtime file with its password. |
-| `directorySource.passwordWriteback` | `true` | Write password changes back to the directory. |
-| `directorySource.idAttribute` | `"entryUUID"` | Directory attribute apps get as the user's ID; `null` = Authentik's hashed ID. |
-| `directorySource.subjectMap` | read-only | `/run/firn-authentik/subject-map`, old ID → new ID. |
-| `directorySource.removeDeletedUsers.enable` | `true` | Remove Authentik users whose directory account is gone. |
-| `directorySource.removeDeletedUsers.maxPerRun` | `5` | Most removals per run; more = none and the unit fails. |
-| `directorySource.removeDeletedUsers.interval` | `"10min"` | How often to check. |
-| `enrollment.enable` | `false` | Invitations, with accounts created in the directory. Gates logins on `accessGroup`. |
-| `enrollment.slug` | `"firn-enrollment"` | Flow invitations point at. |
-| `enrollment.title` | `"Create your account"` | Form heading. |
-| `enrollment.signup` | `false` | Open sign-up too; those accounts wait for approval. |
-| `enrollment.accessGroup` | `"members"` | Who may log in; invited accounts join it. |
-| `enrollment.grantableGroups` | `[ ]` | Further groups an invitation may give. |
-| `enrollment.pendingMessage` | `"Your account is waiting for approval."` | Shown to people outside `accessGroup`. |
-| `mfa.enforce` | `false` | Require a second factor on every login. |
-| `mfa.methods` | `[ "webauthn" "totp" ]` | Factors offered and accepted. |
-| `mfa.recoveryCodes` | `true` | Accept recovery codes. |
-| `users` | `{ }` | Declared people, keyed by username. |
-| `users.<name>.id` | required | Permanent ID, a lowercase UUID. |
-| `users.<name>.email` | `null` | Email; `null` leaves it alone. |
-| `users.<name>.displayName` | `null` | Display name; `null` leaves it alone. |
-| `users.<name>.groups` | `[ ]` | Every group they're in. |
-| `users.<name>.initialPasswordFile` | `null` | Runtime file with the first password. |
-| `groups` | `{ }` | Declared groups. |
-| `groups.<name>.admin` | `false` | Members are Authentik admins. |
-| `maxUserRemovals` | `5` | Most people disabled at once by removal from config. |
-| `blueprints` | `{ }` | Your own blueprints: Nix attrsets or YAML files. |
+Every option, with its type, default and example, is in the
+[options reference](reference/authentik.md), grouped by the file that
+declares it.

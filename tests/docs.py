@@ -23,6 +23,8 @@ for o in json.load(open(expected)):
     page = "docs/" + o["page"]
     if page not in pages:
         problems.append("%s: missing (for option %s)" % (page, o["written"]))
+    elif "](reference/%s)" % o["page"] in pages[page]:
+        pass  # the page points to the generated reference instead
     elif "`%s`" % o["written"] not in pages[page]:
         problems.append("%s: option `%s` is not documented" % (page, o["written"]))
 
@@ -57,4 +59,4 @@ for p in problems:
     print(p)
 if problems:
     sys.exit(1)
-print("docs: %d pages, every option documented, every link resolves" % len(pages))
+print("docs: %d pages, every option documented or referenced, every link resolves" % len(pages))

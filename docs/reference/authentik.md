@@ -26,16 +26,12 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 
 ### `blueprints`
 
-Custom authentik blueprints, keyed by filename (without .yaml). Each
-value is either a path to a YAML file or (preferred) a Nix attrset
-rendered to YAML — so the config lives in Nix and is validated at build.
-Blueprints are auto-discovered and applied on startup (and re-applied
-periodically); use them to declaratively define applications, providers
-(proxy/LDAP/OIDC), outposts, flows, users, groups, brands. The module
-assembles these with the system blueprints into blueprints_dir. Each
-blueprint needs
-  metadata.labels."blueprints.goauthentik.io/instantiate" = "true"
-to auto-apply. Schema: https://goauthentik.io/blueprints/schema.json
+Your own Authentik blueprints, keyed by file name (without `.yaml`). Each
+is a Nix attribute set, written out as YAML, or a path to a YAML file.
+Authentik applies them at start and again from time to time, alongside its
+own. A blueprint applies itself only when its `metadata.labels` include
+`blueprints.goauthentik.io/instantiate: "true"`. See Authentik's
+[blueprint reference](https://docs.goauthentik.io/customize/blueprints/).
 
 - Type: attribute set of (absolute path or (attribute set))
 - Default: `{ }`
@@ -58,53 +54,36 @@ to auto-apply. Schema: https://goauthentik.io/blueprints/schema.json
 
 ### `dashboard`
 
-Authentik's own admin web UI. Local access is automatic when
-firn web + firn dns are on the host (an "auth" subdomain is
-registered on port 80). nginx proxies to authentik's HTTP listener
-(loopback:9000); the external scheme follows X-Forwarded-Proto. Public
-access is via dashboard.publicDomain (cloudflared) — authentik's own
-login gates the admin UI.
+Where Authentik is reached: the login, people's own settings and the admin
+interface, all on one name, served by firn web.
 
 - Type: submodule
 - Default: `{ }`
 
 ### `dashboard.domain`
 
-server_name for the authentik admin UI nginx vhost. When null
-and firn dns (services.firn.dns) is enabled, this defaults to
-"auth" under the internal zone (auth.<internalDomain>) — so a
-homelab running firn dns only needs services.firn.authentik.enable, no
-explicit domain. Set explicitly to override the auto-derived
-subdomain. Requires firn web on the host (the admin UI
-is fronted by nginx on the shared port 80, not by upstream's
-services.authentik.nginx, which this module leaves off). nginx
-proxies to authentik's HTTP listener (loopback:9000) so the
-external scheme is driven by X-Forwarded-Proto (http on port 80,
-https if the vhost is later TLS-fronted) — see the adminVhost
-comment in firn authentik.nix for why :9000 not :9443.
+Local name for Authentik. `null` = `auth.<internalDomain>` when firn dns
+runs on this host; otherwise there's no local name. With `publicDomain`
+set to a different name, this one redirects there.
 
 - Type: null or string
 - Default: `null`
 
 ### `dashboard.publicDomain`
 
-Public name for Authentik's login, the same inside and out
-(split horizon), e.g. auth.example.com:
+Public name for Authentik, for example `auth.example.com`: reachable from
+the internet through the tunnel, and directly from the LAN. Setting it:
 
-- a TLS vhost for it on firn web (ACME, DNS-01);
-- with firn dns on this host, a local record pointing it here,
-  so LAN clients never leave the LAN;
-- a cloudflared ingress reaching that vhost over HTTPS;
-- the local dashboard.domain redirects to it, so passkeys,
-  which are bound to one hostname, work everywhere;
-- services.firn.authentik.url defaults to https://<it>.
+- serves it with a certificate, and answers it locally when firn dns runs
+  on this host;
+- adds the tunnel's route and its public DNS record;
+- redirects `domain` to it, because passkeys only work on the name they
+  were made on;
+- makes it the default `url`.
 
-Requests that arrive through the tunnel (they carry
-Cloudflare's CF-Connecting-IP header, which clients cannot
-set) can't load the admin interface (/if/admin/); login, user
-settings and app sign-ins work from anywhere. nginx takes the
-client address from that header for Authentik's logs and
-reputation checks. Pair it with services.firn.authentik.mfa.
+The admin interface is refused to anyone coming through the tunnel. Signing
+in, people's own settings and signing in to apps work from anywhere. Pair it
+with `mfa.enforce`.
 
 - Type: null or string
 - Default: `null`
@@ -112,21 +91,19 @@ reputation checks. Pair it with services.firn.authentik.mfa.
 
 ### `dashboard.tls`
 
-Serve the local admin UI vhost (dashboard.domain) over TLS
-with an ACME certificate (services.firn.web.vhosts.<domain>.tls).
-Recommended: it carries logins and OIDC traffic. The derived
-services.firn.authentik.url follows the vhost's scheme.
+Serve the local name (`domain`) over HTTPS, with a certificate from ACME.
+Recommended: passwords and sign-ins to apps pass through it. `url` follows.
 
 - Type: boolean
 - Default: `false`
 
 ### `url`
 
-Base URL browsers and OIDC clients reach Authentik at, without a
-trailing slash. Issuer and discovery URLs of oidcClients are built
-from it: <url>/application/o/<slug>/. Defaults to
-http(s)://<dashboard.domain> when the admin UI has a local domain,
-https when that vhost has TLS.
+The address browsers and apps reach Authentik at, without a trailing
+slash. Apps' OIDC addresses are built from it:
+`<url>/application/o/<slug>/`. Defaults to `https://<publicDomain>` when
+that's set, otherwise to the local `domain` (`https` with `tls`). Needed
+for `oidcClients` when neither is set.
 
 - Type: null or string
 - Default: `null`
@@ -175,8 +152,7 @@ on (lldap_strict_readonly otherwise).
 
 Whether to enable syncing users and groups from an LDAP directory. With
 services.firn.directory on the same host the connection is
-configured for you, including Authentik's own bind account there
-.
+configured for you, including Authentik's own bind account there.
 
 - Type: boolean
 - Default: `false`
@@ -358,22 +334,19 @@ Heading of the enrollment flow.
 
 ### `apps`
 
-Applications registered for authentik proxy forward auth. Each app
-auto-generates a ProxyProvider + Application in authentik via a
-blueprint (applied on every boot), and is assigned to the proxy
-outpost. No admin UI step needed — the blueprint is the source of
-truth. Requires outposts.proxy.enable + outposts.proxy.tokenKeyFile.
+Apps without a login of their own, keyed by name: Authentik signs people in
+before nginx lets them through. Each gets a proxy provider and an
+application in Authentik, kept as declared here. Needs `outposts.proxy`.
 
 - Type: attribute set of (submodule)
 - Default: `{ }`
 
 ### `apps.<name>.groups`
 
-Groups allowed through the gate; members of any of them pass,
-everyone else gets Authentik's "access denied" page. Empty =
-every user who can log in. Groups declared in
-services.firn.directory are waited for, until the sync
-brings them; any other must exist in Authentik.
+Groups allowed in: a member of any of them passes, anyone else gets
+Authentik's access-denied page. Empty = everyone who can sign in. Groups
+firn declares are waited for until they exist; any other must already
+exist in Authentik.
 
 - Type: list of string
 - Default: `[ ]`
@@ -387,37 +360,32 @@ brings them; any other must exist in Authentik.
 
 ### `apps.<name>.host`
 
-External host URL for the app (e.g.
-"http://my-app.lan.example.com"). Used as the proxy provider's
-external_host — the URL users access the app at, and the
-server_name nginx matches for the auth_request subrequest.
+The address people open, for example `https://dashboard.lan.example.com`.
+The firn web vhost with that name gets the sign-in check.
 
 - Type: string
 
 ### `apps.<name>.internalHost`
 
-Internal backend URL for the app (e.g.
-"http://127.0.0.1:8080"). Only used in proxy mode (the
-outpost itself proxies traffic). Leave null for forward_auth
-mode (nginx proxies, the outpost only handles auth_request).
+Where the app listens, for `mode = "proxy"` only: for example
+`http://127.0.0.1:8080`.
 
 - Type: null or string
 - Default: `null`
 
 ### `apps.<name>.metaLaunchUrl`
 
-Launch URL for the app in authentik's app launcher. Defaults to
-the host URL.
+What the app launcher opens. `null` = `host`.
 
 - Type: null or string
 - Default: `null`
 
 ### `apps.<name>.mode`
 
-Proxy provider mode. `forward_single` is the standard nginx
-auth_request pattern (one subdomain per app). `forward_domain`
-is for wildcard/domain-level forward auth. `proxy` makes the
-outpost itself proxy traffic to internalHost (no nginx needed).
+`forward_single`: nginx serves the app and asks the outpost about each
+request, one name per app. `forward_domain`: the same, for every name
+under a domain. `proxy`: the outpost serves the app itself, from
+`internalHost`.
 
 - Type: one of "forward_single", "forward_domain", "proxy"
 - Default: `"forward_single"`
@@ -434,9 +402,8 @@ Makes `authentik-gate-groups.service`.
 
 ### `mfa.enforce`
 
-Whether to enable requiring a second factor on every login through the default
-authentication flow. Users without one are asked to enroll one of
-`methods` on their next login. API tokens are unaffected.
+Whether to enable requiring a second factor at every sign-in. People without one set one up
+at their next sign-in. API tokens aren't affected.
 
 - Type: boolean
 - Default: `false`
@@ -444,9 +411,8 @@ authentication flow. Users without one are asked to enroll one of
 
 ### `mfa.methods`
 
-Factors offered at enrollment and accepted at login: webauthn
-(passkeys, security keys, platform authenticators) and totp
-(authenticator apps).
+Second factors people can set up and use: `webauthn` (passkeys and
+security keys) and `totp` (authenticator apps).
 
 - Type: non-empty (list of (one of "webauthn", "totp"))
 - Default:
@@ -460,9 +426,8 @@ Factors offered at enrollment and accepted at login: webauthn
 
 ### `mfa.recoveryCodes`
 
-Accept static recovery codes as the second factor. Users create
-them in their settings (MFA devices) once they have a primary
-factor; they are not offered as the only factor at enrollment.
+Also accept recovery codes. People create them in their settings once
+they have another factor; they can't be the only one.
 
 - Type: boolean
 - Default: `true`
@@ -475,38 +440,34 @@ Makes `authentik-provider-secret-setup.service`.
 
 ### `oidcClients`
 
-OIDC applications, keyed by slug. Each gets a confidential OAuth2
-provider (scopes openid, email, profile; signed with Authentik's
-self-signed key) and an Application, through a generated blueprint,
-and its client secret is kept equal to clientSecretFile. The issuer
-is <url>/application/o/<slug>/, and the app reads clientSecretFile
-too; for an app on another host, hand it the same secret there.
+Apps that sign people in with OIDC, keyed by slug. Each gets a provider
+and an application in Authentik, kept as declared here. The app's issuer is
+`<url>/application/o/<slug>/`. Its client secret is the one in
+`clientSecretFile`, which the app reads too; for an app on another host,
+give it the same secret there.
 
 - Type: attribute set of (submodule)
 - Default: `{ }`
 
 ### `oidcClients.<name>.clientId`
 
-OAuth2 client ID the app presents.
+Client ID the app sends.
 
 - Type: string
 - Default: `"‹name›"`
 
 ### `oidcClients.<name>.clientSecretFile`
 
-Runtime path to a file holding the client secret, readable
-by root. authentik-provider-secret-setup sets it on the
-provider, getting it as a systemd credential; the app
-reads the same file.
+File with the client secret, read at runtime. It's set on the provider in
+Authentik on every start; the app reads the same file.
 
 - Type: absolute path to a runtime secret file (a string, outside the Nix store)
 
 ### `oidcClients.<name>.groups`
 
-Groups allowed to use the application; members of any of
-them pass. Empty = every user. Groups declared in
-services.firn.directory are waited for, until the sync
-brings them; any other must exist in Authentik.
+Groups allowed to use the app: a member of any of them passes. Empty =
+everyone who can sign in. Groups firn declares are waited for until they
+exist; any other must already exist in Authentik.
 
 - Type: list of string
 - Default: `[ ]`
@@ -520,35 +481,32 @@ brings them; any other must exist in Authentik.
 
 ### `oidcClients.<name>.launchUrl`
 
-URL the app launcher opens.
+What the app launcher opens.
 
 - Type: null or string
 - Default: `null`
 
 ### `oidcClients.<name>.name`
 
-Display name of the application in Authentik's launcher.
+Name shown in the app launcher.
 
 - Type: string
 - Default: `"‹name›"`
 
 ### `oidcClients.<name>.redirectUris`
 
-Allowed redirect URIs, matched exactly.
+Addresses Authentik may send people back to after signing in, matched
+exactly.
 
 - Type: non-empty (list of string)
 
 ### `providerSecrets`
 
-OAuth2 provider client secrets to enforce, keyed by provider NAME —
-each value is the runtime path of a file holding the raw client secret.
-A boot-time oneshot (authentik-provider-secret-setup) waits for the
-provider to exist (declare it via services.firn.authentik.blueprints, or make
-it in the UI) and overwrites its client_secret with the file's value
-— the outpost-token pattern: the file is the single source of
-truth for authentik AND the consumer app, so no UI copy step exists.
-Consumer units should order after
-authentik-provider-secret-setup.service.
+Client secrets for OAuth2 providers made another way (your own
+`blueprints`, or the admin interface), keyed by provider name: a file each,
+read at runtime. On every start, firn waits for the provider and sets its
+secret to the file's, so the app and Authentik read the same file. Start
+the app after `authentik-provider-secret-setup.service`.
 
 - Type: attribute set of absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `{ }`
@@ -561,31 +519,24 @@ Makes `authentik-outpost-setup.service`.
 
 ### `openFirewall`
 
-Open the firewall for the LDAP outpost (3389) when it is enabled and
-LAN-bound. The authentik server (9000/9443) binds loopback and is
-fronted by firn web on port 80 (opened there), so no extra
-firewall hole is needed for the admin UI. Disable if you tunnel
-everything.
+Open TCP port 3389 in the firewall when the LDAP outpost is on.
 
 - Type: boolean
 - Default: `true`
 
 ### `outposts`
 
-Authentik outposts. The proxy outpost serves nginx forward auth
-(auth_request) for web apps; the LDAP outpost serves apps that
-authenticate via LDAP. Each enabled outpost needs a token key —
-declare it via outposts.<name>.tokenKeyFile (a runtime file holding
-the raw key). The module auto-provisions the outpost + token in
-authentik's database on every boot via an `ak shell` oneshot, so no
-admin UI step is needed and the setup is reprovision-safe.
+Authentik's outposts. The proxy outpost checks sign-ins for `apps`; the
+LDAP outpost serves apps that can only sign people in over LDAP. Each is
+registered in Authentik with its token on every start, so nothing needs
+setting up in the admin interface.
 
 - Type: submodule
 - Default: `{ }`
 
 ### `outposts.ldap.enable`
 
-Whether to enable the authentik LDAP outpost.
+Whether to enable the LDAP outpost, for apps that sign people in over LDAP.
 
 - Type: boolean
 - Default: `false`
@@ -593,27 +544,25 @@ Whether to enable the authentik LDAP outpost.
 
 ### `outposts.ldap.listen`
 
-Listen address for the LDAP outpost. Apps that sign people
-in over LDAP bind here. The default 0.0.0.0:3389
-exposes it on the LAN — gate it via firewall or bind loopback +
-a tunnel for apps that don't run on this host. Port 3389 avoids
-the privileged 389.
+Address and port the LDAP outpost listens on. The default reaches the
+LAN (see `openFirewall`); `127.0.0.1:3389` keeps it to apps on this
+host.
 
 - Type: string
 - Default: `"0.0.0.0:3389"`
 
 ### `outposts.ldap.tokenKeyFile`
 
-Runtime path to a file containing the raw outpost token key. Same
-convention as outposts.proxy.tokenKeyFile. Required when
-outposts.ldap.enable is true.
+File with the LDAP outpost's token, read at runtime (`openssl rand -hex
+32` makes one). Required when the outpost is on. It's set as the outpost's
+token in Authentik on every start, so it survives a rebuilt database.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
 
 ### `outposts.proxy.enable`
 
-Whether to enable the authentik proxy outpost.
+Whether to enable the proxy outpost, which checks sign-ins for `apps`.
 
 - Type: boolean
 - Default: `false`
@@ -621,25 +570,17 @@ Whether to enable the authentik proxy outpost.
 
 ### `outposts.proxy.listenHTTP`
 
-Listen address for the proxy outpost HTTP server. nginx
-auth_request subrequests hit this. The default binds IPv4
-loopback — nginx (on the same host) reaches it; the browser
-reaches it via the /outpost.goauthentik.io/ location on the
-app vhost.
+Address and port the proxy outpost listens on, for nginx on this host.
+Browsers reach it through each app's own name.
 
 - Type: string
 - Default: `"127.0.0.1:9005"`
 
 ### `outposts.proxy.tokenKeyFile`
 
-Runtime path to a file containing the raw outpost token key. The
-module auto-provisions the outpost + token in authentik's
-database on every boot via an `ak shell` oneshot, setting the
-token key to this value — no admin UI step needed and
-reprovision-safe (the key comes from the file, not
-auto-generated). Generate with e.g. `openssl rand -hex 32`
-and keep it in your secrets tool. Required when
-outposts.proxy.enable is true.
+File with the proxy outpost's token, read at runtime (`openssl rand -hex
+32` makes one). Required when the outpost is on. It's set as the outpost's
+token in Authentik on every start, so it survives a rebuilt database.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
@@ -652,76 +593,57 @@ Makes `authentik-secrets.service`.
 
 ### `bootstrap`
 
-One-time bootstrap of the akadmin user (skips the /setup flow). Read by
-authentik only on the first startup while no admin exists; afterwards
-ignored (manage the admin via the UI/API/blueprints). For ongoing
-declarative config (apps, providers, flows, outposts), use
-services.firn.authentik.blueprints.
+The first admin, `akadmin`, created at the first start while there's no
+admin. Ignored after that: change the admin in Authentik.
 
 - Type: submodule
 - Default: `{ }`
 
 ### `bootstrap.email`
 
-Email for the akadmin user, seeded on first start (while no admin
-exists). Non-secret — stored in the Nix store. Set together with a
-password to skip the /setup flow and pre-create the admin.
+akadmin's email address. Not secret: it's in the Nix store.
 
 - Type: null or string
 - Default: `null`
 
 ### `bootstrap.passwordFile`
 
-Runtime path to a file containing the plaintext akadmin password
-(mapped to AUTHENTIK_BOOTSTRAP_PASSWORD, read only on first
-start). Mutually exclusive with passwordHashFile. The value is
-assembled into the root-only env file at runtime — never the
-Nix store.
+File with akadmin's password, read at the first start. Not together with
+`passwordHashFile`.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
 
 ### `bootstrap.passwordHashFile`
 
-Runtime path to a file containing a pre-hashed akadmin password (the
-value of AUTHENTIK_BOOTSTRAP_PASSWORD_HASH). Preferred over
-passwordFile. Generate the hash with the upstream `ak` helper
-(e.g. `ak hash_password`). Mutually exclusive with passwordFile.
+File with a hash of akadmin's password, instead of the password
+(`ak hash_password` makes one). Not together with `passwordFile`.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
 
 ### `bootstrap.tokenFile`
 
-Runtime path to a file containing an API token for akadmin
-(AUTHENTIK_BOOTSTRAP_TOKEN), seeded on first start. Lets you drive
-authentik via API/Terraform after bootstrap without a GUI login.
+File with an API token for akadmin, created at the first start, so
+scripts can use the API without signing in first.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
 
 ### `environmentFile`
 
-Path to a pre-existing environment file (systemd EnvironmentFile format)
-— the escape hatch for another secrets backend. Used only when
-services.firn.authentik.secrets is empty (otherwise the module's assembled env file
-is used). Provide AUTHENTIK_SECRET_KEY (and any other required vars) in it.
+Your own environment file instead, for example from another secrets
+tool. Used only when `secrets` is empty; it needs `AUTHENTIK_SECRET_KEY`.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
 
 ### `secrets`
 
-Secrets injected as environment variables at runtime. Each attribute
-maps an env var name (as authentik expects it, e.g.
-AUTHENTIK_SECRET_KEY, AUTHENTIK_EMAIL__PASSWORD) to the runtime path
-of a file holding the raw value, from any secrets tool (agenix,
-sops-nix, ...). The module assembles them into a single root-only
-environment file consumed by services.authentik.environmentFile, so
-the values never reach the Nix store.
-
-AUTHENTIK_SECRET_KEY is mandatory (authentik won't start without it);
-generate one with `openssl rand -base64 60`.
+Secret environment variables for Authentik, keyed by variable name: a file
+each, holding the bare value, read at runtime. They're put together in a
+file only root can read, never in the Nix store. `AUTHENTIK_SECRET_KEY` is
+required (`openssl rand -base64 60` makes one).
 
 - Type: attribute set of absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `{ }`
@@ -742,43 +664,38 @@ Makes `authentik-state-dir.service`.
 
 ### `database`
 
-Database configuration shorthand.
+Authentik's database.
 
 - Type: submodule
 - Default: `{ }`
 
 ### `database.create`
 
-Let this module provision a local postgresql database + user via
-services.authentik.createDatabase. Set false to use an external
-database (configure settings.postgresql yourself via
-services.firn.authentik.settings). The local postgres data lives at
-services.postgresql.dataDir (default /var/lib/postgresql) —
-relocate it separately if you need it on an external drive; this
-option does not manage the postgres data directory.
+Create a local PostgreSQL database and user. `false` = use your own, set
+in `settings.postgresql`. The local database lives in PostgreSQL's own data
+directory, not in `stateDir`.
 
 - Type: boolean
 - Default: `true`
 
 ### `email`
 
-Email shorthand → settings.email. The SMTP password is a secret —
-declare it via services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD (the env
-var authentik reads for the password).
+Sending email, as in Authentik's `email` settings; other keys are passed on
+as they are. The password goes in `secrets.AUTHENTIK_EMAIL__PASSWORD`.
 
 - Type: open submodule of (attribute set)
 - Default: `{ }`
 
 ### `email.from`
 
-From address for authentik email.
+Sender address.
 
 - Type: string
 - Default: `"authentik@localhost"`
 
 ### `email.host`
 
-SMTP host.
+SMTP server.
 
 - Type: string
 - Default: `"localhost"`
@@ -792,29 +709,29 @@ SMTP port.
 
 ### `email.use_ssl`
 
-Use implicit TLS (SMTPS) for SMTP.
+Connect with TLS from the start (usually port 465).
 
 - Type: boolean
 - Default: `false`
 
 ### `email.use_tls`
 
-Use STARTTLS for SMTP.
+Switch to TLS after connecting (STARTTLS, usually port 587).
 
 - Type: boolean
 - Default: `false`
 
 ### `email.username`
 
-SMTP username. The password is NOT set here — declare it via
-services.firn.authentik.secrets.AUTHENTIK_EMAIL__PASSWORD.
+SMTP user name. The password goes in
+`secrets.AUTHENTIK_EMAIL__PASSWORD`.
 
 - Type: null or string
 - Default: `null`
 
 ### `enable`
 
-Whether to enable Authentik identity provider.
+Whether to enable Authentik: its server, worker and database.
 
 - Type: boolean
 - Default: `false`
@@ -822,34 +739,29 @@ Whether to enable Authentik identity provider.
 
 ### `environment`
 
-Non-secret environment variables for the authentik server/worker/migrate
-(written to the Nix store — do NOT put secrets here). Applied via systemd
-Environment, not the env file (which is secrets only). Bootstrap email
-(AUTHENTIK_BOOTSTRAP_EMAIL) is added here automatically.
+Environment variables for Authentik that aren't secret: they're in the
+Nix store. Secrets go in `secrets`.
 
 - Type: attribute set of string
 - Default: `{ }`
 
 ### `settings`
 
-Freeform authentik config, rendered to /etc/authentik/config.yml and
-deep-merged with the typed shorthands below (email, database). This is
-the full escape hatch — any key from authentik's config reference can
-be set here and never lags upstream. Typed shorthands are merged
-underneath, so keys here win on leaf conflicts. Never put secrets here
-(the Nix store is world-readable) — use services.firn.authentik.secrets.
+Authentik's settings, written to its `config.yml`, for anything the other
+options don't cover: see Authentik's
+[configuration reference](https://docs.goauthentik.io/install-config/configuration/).
+Wins over `email` and `database` where both set a value. In the Nix store,
+so no secrets: those go in `secrets`.
 
 - Type: attribute set
 - Default: `{ }`
 
 ### `stateDir`
 
-Where Authentik's files live (media, certificates; its database is
-separate, see services.firn.authentik.database). Anything but
-/var/lib/authentik is bind-mounted there, with a static authentik
-user instead of upstream's DynamicUser; data already in
-/var/lib/authentik (or /var/lib/private/authentik) is copied over
-once. The parent must be mounted by the host.
+Where Authentik keeps its files: uploaded media and certificates. Its
+database is separate (see `database`). Anything other than
+`/var/lib/authentik` is mounted there, and files already in the old place
+are copied over once. The parent directory must be mounted by the host.
 
 - Type: string
 - Default: `"${services.firn.stateDir}/authentik", or "/var/lib/authentik" when that is null`

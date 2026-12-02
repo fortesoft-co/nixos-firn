@@ -128,40 +128,46 @@ in
               name = mkOption {
                 type = types.str;
                 default = name;
-                description = "Display name of the application in Authentik's launcher.";
+                description = ''
+                  Name shown in the app launcher.
+                '';
               };
               clientId = mkOption {
                 type = types.str;
                 default = name;
-                description = "OAuth2 client ID the app presents.";
+                description = ''
+                  Client ID the app sends.
+                '';
               };
               clientSecretFile = mkOption {
                 type = secretPath;
                 description = ''
-                  Runtime path to a file holding the client secret, readable
-                  by root. authentik-provider-secret-setup sets it on the
-                  provider, getting it as a systemd credential; the app
-                  reads the same file.
+                  File with the client secret, read at runtime. It's set on the provider in
+                  Authentik on every start; the app reads the same file.
                 '';
               };
               redirectUris = mkOption {
                 type = types.nonEmptyListOf types.str;
-                description = "Allowed redirect URIs, matched exactly.";
+                description = ''
+                  Addresses Authentik may send people back to after signing in, matched
+                  exactly.
+                '';
               };
               launchUrl = mkOption {
                 type = types.nullOr types.str;
                 default = null;
-                description = "URL the app launcher opens.";
+                description = ''
+                  What the app launcher opens.
+                '';
               };
               groups = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
                 example = [ "git-users" ];
                 description = ''
-                  Groups allowed to use the application; members of any of
-                  them pass. Empty = every user. Groups declared in
-                  services.firn.directory are waited for, until the sync
-                  brings them; any other must exist in Authentik.
+                  Groups allowed to use the app: a member of any of them passes. Empty =
+                  everyone who can sign in. Groups firn declares are waited for until they
+                  exist; any other must already exist in Authentik.
                 '';
               };
             };
@@ -170,12 +176,11 @@ in
       );
       default = { };
       description = ''
-        OIDC applications, keyed by slug. Each gets a confidential OAuth2
-        provider (scopes openid, email, profile; signed with Authentik's
-        self-signed key) and an Application, through a generated blueprint,
-        and its client secret is kept equal to clientSecretFile. The issuer
-        is <url>/application/o/<slug>/, and the app reads clientSecretFile
-        too; for an app on another host, hand it the same secret there.
+        Apps that sign people in with OIDC, keyed by slug. Each gets a provider
+        and an application in Authentik, kept as declared here. The app's issuer is
+        `<url>/application/o/<slug>/`. Its client secret is the one in
+        `clientSecretFile`, which the app reads too; for an app on another host,
+        give it the same secret there.
       '';
     };
 
@@ -183,15 +188,11 @@ in
       type = types.attrsOf secretPath;
       default = { };
       description = ''
-        OAuth2 provider client secrets to enforce, keyed by provider NAME —
-        each value is the runtime path of a file holding the raw client secret.
-        A boot-time oneshot (authentik-provider-secret-setup) waits for the
-        provider to exist (declare it via services.firn.authentik.blueprints, or make
-        it in the UI) and overwrites its client_secret with the file's value
-        — the outpost-token pattern: the file is the single source of
-        truth for authentik AND the consumer app, so no UI copy step exists.
-        Consumer units should order after
-        authentik-provider-secret-setup.service.
+        Client secrets for OAuth2 providers made another way (your own
+        `blueprints`, or the admin interface), keyed by provider name: a file each,
+        read at runtime. On every start, firn waits for the provider and sets its
+        secret to the file's, so the app and Authentik read the same file. Start
+        the app after `authentik-provider-secret-setup.service`.
       '';
     };
   };

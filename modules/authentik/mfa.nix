@@ -43,17 +43,15 @@ in
   options.services.firn.authentik = {
     mfa = {
       enforce = mkEnableOption ''
-        requiring a second factor on every login through the default
-        authentication flow. Users without one are asked to enroll one of
-        `methods` on their next login. API tokens are unaffected'';
+        requiring a second factor at every sign-in. People without one set one up
+        at their next sign-in. API tokens aren't affected'';
 
       methods = mkOption {
         type = types.nonEmptyListOf (types.enum [ "webauthn" "totp" ]);
         default = [ "webauthn" "totp" ];
         description = ''
-          Factors offered at enrollment and accepted at login: webauthn
-          (passkeys, security keys, platform authenticators) and totp
-          (authenticator apps).
+          Second factors people can set up and use: `webauthn` (passkeys and
+          security keys) and `totp` (authenticator apps).
         '';
       };
 
@@ -61,9 +59,8 @@ in
         type = types.bool;
         default = true;
         description = ''
-          Accept static recovery codes as the second factor. Users create
-          them in their settings (MFA devices) once they have a primary
-          factor; they are not offered as the only factor at enrollment.
+          Also accept recovery codes. People create them in their settings once
+          they have another factor; they can't be the only one.
         '';
       };
     };

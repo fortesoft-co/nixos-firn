@@ -226,8 +226,11 @@ in nixos-firn.
   any service Apprise speaks.
 - **[Keeping state](docs/state.md)**: one path for everything the stack
   remembers, and moving a running host onto it.
+- **[Options reference](docs/reference/)**: every option of every module,
+  generated from the modules, with the file that declares it and the units
+  each file makes.
 
-Each page ends with every option of its module.
+Each page ends with its module's options, or a link to them in the reference.
 
 ## Tests
 
@@ -245,7 +248,7 @@ nix flake check
 | `authentik-enrollment` | An invitation creates the account in the directory with its groups, and it syncs and logs in, even when a sync was already running; the form reports a taken username or short password without writing anything; a used invitation is refused; logins outside the access group wait for approval; an invitation can't grant other groups; a name an app still holds is taken; the enrollment socket is closed to other users; no password on a command line or in the journal |
 | `alerts` | A failing unit sends one alert, with its journal lines, through Apprise and a command; failing again sends nothing; the first success says it recovered; scope `firn` leaves other units alone and `all` watches every one, early-boot oneshots included without restarting them; an undelivered alert is retried; alert units never alert about themselves; the Apprise URLs are on no command line and in no journal |
 | `dns` | Names are answered whether public or not, exactly, and nothing under them; everything else goes to the host's own DNS servers; LAN and VPN clients may ask, the internet may not, under iptables and nftables and beside systemd-resolved; without a firewall, only own subnets; the host finds its names with dnsmasq down; `tunnelConfig` fills in certificates and tunnel, and refuses half a setup |
-| `docs` | Every option of every module is in its page under `docs/`; every link and heading anchor in the docs resolves (no VM) |
+| `docs` | Every option of every module is in its page under `docs/` or its generated reference; `docs/reference/` is up to date; every link and heading anchor in the docs resolves (no VM) |
 | `authentik-public` | The public name resolves locally; the admin interface is refused through the tunnel only; the local name redirects; logins without a second factor are sent to enrollment |
 
 Each check but `docs` boots a NixOS VM, so you need KVM.

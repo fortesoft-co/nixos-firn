@@ -137,38 +137,33 @@ in
           host = mkOption {
             type = types.str;
             description = ''
-              External host URL for the app (e.g.
-              "http://my-app.lan.example.com"). Used as the proxy provider's
-              external_host — the URL users access the app at, and the
-              server_name nginx matches for the auth_request subrequest.
+              The address people open, for example `https://dashboard.lan.example.com`.
+              The firn web vhost with that name gets the sign-in check.
             '';
           };
           internalHost = mkOption {
             type = types.nullOr types.str;
             default = null;
             description = ''
-              Internal backend URL for the app (e.g.
-              "http://127.0.0.1:8080"). Only used in proxy mode (the
-              outpost itself proxies traffic). Leave null for forward_auth
-              mode (nginx proxies, the outpost only handles auth_request).
+              Where the app listens, for `mode = "proxy"` only: for example
+              `http://127.0.0.1:8080`.
             '';
           };
           mode = mkOption {
             type = types.enum [ "forward_single" "forward_domain" "proxy" ];
             default = "forward_single";
             description = ''
-              Proxy provider mode. `forward_single` is the standard nginx
-              auth_request pattern (one subdomain per app). `forward_domain`
-              is for wildcard/domain-level forward auth. `proxy` makes the
-              outpost itself proxy traffic to internalHost (no nginx needed).
+              `forward_single`: nginx serves the app and asks the outpost about each
+              request, one name per app. `forward_domain`: the same, for every name
+              under a domain. `proxy`: the outpost serves the app itself, from
+              `internalHost`.
             '';
           };
           metaLaunchUrl = mkOption {
             type = types.nullOr types.str;
             default = null;
             description = ''
-              Launch URL for the app in authentik's app launcher. Defaults to
-              the host URL.
+              What the app launcher opens. `null` = `host`.
             '';
           };
           groups = mkOption {
@@ -176,22 +171,19 @@ in
             default = [ ];
             example = [ "admins" ];
             description = ''
-              Groups allowed through the gate; members of any of them pass,
-              everyone else gets Authentik's "access denied" page. Empty =
-              every user who can log in. Groups declared in
-              services.firn.directory are waited for, until the sync
-              brings them; any other must exist in Authentik.
+              Groups allowed in: a member of any of them passes, anyone else gets
+              Authentik's access-denied page. Empty = everyone who can sign in. Groups
+              firn declares are waited for until they exist; any other must already
+              exist in Authentik.
             '';
           };
         };
       });
       default = { };
       description = ''
-        Applications registered for authentik proxy forward auth. Each app
-        auto-generates a ProxyProvider + Application in authentik via a
-        blueprint (applied on every boot), and is assigned to the proxy
-        outpost. No admin UI step needed — the blueprint is the source of
-        truth. Requires outposts.proxy.enable + outposts.proxy.tokenKeyFile.
+        Apps without a login of their own, keyed by name: Authentik signs people in
+        before nginx lets them through. Each gets a proxy provider and an
+        application in Authentik, kept as declared here. Needs `outposts.proxy`.
       '';
     };
   };
