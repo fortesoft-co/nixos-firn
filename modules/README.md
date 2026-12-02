@@ -16,3 +16,8 @@ One folder per module. Inside it, one topic per file:
 
 Modules written before these rules (accounts, alerts, directory) follow them
 when they're next reworked.
+
+Each option's description is published as is in `docs/reference/`, which
+`nix run .#update-reference` writes from the modules (the docs check fails
+while it's out of date). Write descriptions for the person running a server:
+what the option does and what happens when it's set.

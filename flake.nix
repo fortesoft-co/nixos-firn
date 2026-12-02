@@ -45,6 +45,31 @@
         };
       };
 
+      # The options reference in docs/reference, and the command that
+      # writes it there: nix run .#update-reference
+      packages.x86_64-linux.reference = import ./tools/reference {
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        inherit self;
+      };
+      apps.x86_64-linux.update-reference =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        in
+        {
+          type = "app";
+          meta.description = "Write the options reference into docs/reference";
+          program = toString (
+            pkgs.writeShellScript "update-reference" ''
+              set -eu
+              [ -f flake.nix ] && [ -d docs ] || { echo "run this in the nixos-firn checkout" >&2; exit 1; }
+              rm -rf docs/reference
+              cp -r ${self.packages.x86_64-linux.reference} docs/reference
+              chmod -R u+w docs/reference
+              echo "docs/reference updated"
+            ''
+          );
+        };
+
       checks.x86_64-linux =
         let
           pkgs = nixpkgs.legacyPackages.x86_64-linux;

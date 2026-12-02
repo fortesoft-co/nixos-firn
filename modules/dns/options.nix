@@ -56,7 +56,7 @@ in
       default = "127.0.0.1";
       example = "192.168.1.10";
       description = ''
-        IPv4 address that "*.\${internalDomain}" and "\${internalDomain}" resolve
+        IPv4 address that `*.<internalDomain>` and `<internalDomain>` resolve
         to via a dnsmasq wildcard record. Typically the host's LAN IP, so LAN
         clients reach this host's services by name. Defaults to loopback — set
         explicitly for a homelab.

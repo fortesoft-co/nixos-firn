@@ -13,9 +13,11 @@ root, expected = sys.argv[1], sys.argv[2]
 problems = []
 
 pages = {"README.md": open(os.path.join(root, "README.md")).read()}
-for f in sorted(os.listdir(os.path.join(root, "docs"))):
-    if f.endswith(".md"):
-        pages["docs/" + f] = open(os.path.join(root, "docs", f)).read()
+for sub in ("docs", "docs/reference"):
+    if os.path.isdir(os.path.join(root, sub)):
+        for f in sorted(os.listdir(os.path.join(root, sub))):
+            if f.endswith(".md"):
+                pages[sub + "/" + f] = open(os.path.join(root, sub, f)).read()
 
 for o in json.load(open(expected)):
     page = "docs/" + o["page"]
