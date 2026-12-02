@@ -197,6 +197,43 @@ in Authentik. Making a group with members an admin group is refused while
 config doesn't declare all of them in it. A group removed
 from config is left as it is, admin rights included.
 
+### Built-in accounts
+
+Accounts the system relies on rather than people: an admin account, or one a
+service signs in with.
+
+```nix
+services.firn.authentik.users.monitor = {
+  id = "2b4e8f1a-7c3d-4e9b-a1f0-5d6c7b8a9e0f";
+  builtIn = true;
+  passwordFile = "/run/secrets/monitor";
+  usedBy = [ "the dashboard" ];
+};
+```
+
+- **Made on the first deploy**, with or without a password, so nothing can
+  take its name or ID first.
+- **Never taken over.** If an account already has its username, ID or email
+  address, the deploy fails and names it.
+- **The password is always `passwordFile`'s.** One changed in Authentik is
+  set back within minutes. Without `passwordFile`, no password works.
+- **`usedBy`** names what signs in with it. While it isn't empty, the build
+  fails until `passwordFile` is set.
+- Otherwise like a declared person: locks stay, deleting it is refused, and
+  deleted another way it comes back with the same ID and its password.
+
+### Reserved usernames
+
+`reservedUsernames` holds names for accounts config will make later. An
+account outside config with one of them fails the unit, naming it.
+
+### Roles given in Authentik
+
+Config doesn't manage Authentik's roles. When a declared person or group
+has one, given to them directly or through a group, firn reports it once,
+as a `NOTE` in the unit's log, and `firn-users list` shows it while it lasts.
+Nothing is removed.
+
 `users` and `groups` can't be combined with `directorySource`.
 
 ## Users from the directory

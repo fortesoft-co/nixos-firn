@@ -11,6 +11,9 @@
   # Upstream Authentik module, brought in by nixosModules.authentik; follow it
   # from your own flake to pin a different revision.
   inputs.authentik-nix.url = "github:nix-community/authentik-nix";
+  # Only for the upgrade check: the Authentik before the one above
+  # (2026.5.6). Moved along to the replaced one on every Authentik update.
+  inputs.authentik-nix-previous.url = "github:nix-community/authentik-nix/30c37930450d7a5fefa8ffec613f037fc75c3071";
 
   outputs =
     {
@@ -18,6 +21,7 @@
       nixpkgs,
       nixos-cloudflared,
       authentik-nix,
+      authentik-nix-previous,
     }:
     {
       nixosModules = {
@@ -85,6 +89,10 @@
           authentik-directory = import ./tests/authentik-directory.nix { inherit pkgs self; };
           authentik-oidc = import ./tests/authentik-oidc.nix { inherit pkgs self; };
           authentik-users = import ./tests/authentik-users.nix { inherit pkgs self; };
+          authentik-upgrade = import ./tests/authentik-upgrade.nix {
+            inherit pkgs self;
+            previous = authentik-nix-previous;
+          };
           authentik-forward-auth = import ./tests/authentik-forward-auth.nix { inherit pkgs self; };
           authentik-public = import ./tests/authentik-public.nix { inherit pkgs self; };
           authentik-enrollment = import ./tests/authentik-enrollment.nix { inherit pkgs self; };

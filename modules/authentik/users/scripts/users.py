@@ -3,13 +3,15 @@
 #
 #   FIRN_USERS               path of the JSON config (nothing secret in it)
 #   $CREDENTIALS_DIRECTORY   user-<name>: initial password of <name>
+#                            password-<name>: password of built-in <name>
 #
 # Which people and groups are firn's is recorded in the schema "firn" of
 # Authentik's own database, so one backup holds both. No foreign keys: they
 # would get in the way of Authentik's migrations and of deletions.
 #
 # A problem with one person never stops the others. Problems are listed at
-# the end and fail the unit.
+# the end and fail the unit. Notes (rights given in Authentik rather than by
+# config) are printed once, when first found, and don't.
 import datetime
 import json
 import os
@@ -17,16 +19,23 @@ import time
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
+from django.db.models import Q
 
 from authentik.core.models import (
+    MANAGED_ROLE_PREFIX_GROUP,
+    MANAGED_ROLE_PREFIX_USER,
     USER_ATTRIBUTE_CHANGE_EMAIL,
     USER_ATTRIBUTE_CHANGE_NAME,
     USER_ATTRIBUTE_CHANGE_USERNAME,
     Group,
-    ObjectAttribute,
     User,
     UserTypes,
 )
+
+try:
+    from authentik.core.models import ObjectAttribute
+except ImportError:  # before Authentik 2026.8
+    ObjectAttribute = None
 
 ID = "upn"  # what OIDC clients send as the user's ID (sub_mode user_upn)
 MARKER = "nixos-firn-managed"
@@ -37,6 +46,7 @@ with open(os.environ["FIRN_USERS"]) as f:
     cfg = json.load(f)
 wanted = cfg["users"]
 wanted_groups = cfg["groups"]
+reserved = {name.lower() for name in cfg["reserved"]}
 by_id = {u["id"]: name for name, u in wanted.items()}
 problems = []
 
@@ -76,9 +86,12 @@ class Person:
 
 
 def tables():
-    if sql("select to_regclass('firn.person') is not null and to_regclass('firn.declared_group') is not null")[0][0]:
+    if sql(
+        "select to_regclass('firn.person') is not null and to_regclass('firn.declared_group') is not null"
+        " and to_regclass('firn.notice') is not null"
+    )[0][0]:
         return True
-    if not wanted and not wanted_groups:
+    if not wanted and not wanted_groups and not reserved:
         return False
     sql("create schema if not exists firn")
     sql(
@@ -90,6 +103,8 @@ def tables():
         "create table if not exists firn.declared_group (name text primary key,"
         " group_uuid uuid not null unique, admin boolean not null)"
     )
+    # Notes already printed, so each is printed once.
+    sql("create table if not exists firn.notice (text text primary key)")
     return True
 
 
@@ -295,6 +310,17 @@ def adopt(name, u, groups):
     None when refused."""
     found = User.objects.filter(**{f"attributes__{ID}": u["id"]}).exclude(username=name).first()
     user = User.objects.filter(**{f"attributes__{ID}": u["id"], "username": name}).first()
+    if u["builtIn"]:
+        holders = User.objects.filter(
+            Q(username__iexact=name) | Q(**{f"attributes__{ID}": u["id"]}) | (Q(email__iexact=u["email"]) if u["email"] else Q(pk__in=[]))
+        )
+        if holders.exists():
+            problem(
+                f"user {name}: a built-in account, but {', '.join(sorted(h.username for h in holders))} already has"
+                " its username, ID or email address. Built-in accounts are never taken over: rename or delete"
+                " that account in Authentik."
+            )
+            return None
     if found is None and user is None:
         clash = taken(name, u)
         if clash:
@@ -334,9 +360,30 @@ def adopt(name, u, groups):
     return Person(u["id"], user.uuid, name, "managed", user.is_active)
 
 
+def apply_password(name, user):
+    """A built-in account's password is always its file's; without a file,
+    it has none that works."""
+    path = os.path.join(os.environ.get("CREDENTIALS_DIRECTORY", ""), f"password-{name}")
+    if os.path.exists(path):
+        with open(path) as f:
+            password = f.read().rstrip("\n")
+        if not password:
+            problem(f"user {name}: its passwordFile is empty")
+        elif not user.check_password(password):
+            user.set_password(password)
+            user.save()
+            say(f"user {name}: password set from its file")
+    elif user.has_usable_password():
+        user.set_unusable_password()
+        user.save()
+        say(f"user {name}: no passwordFile, so no password")
+
+
 def apply_person(name, u, person, groups):
     if person is None:
         person = adopt(name, u, groups)
+        if person is not None and u["builtIn"]:
+            apply_password(name, User.objects.get(uuid=person.uuid))
     else:
         user = User.objects.filter(uuid=person.uuid).first()
         if user is None:
@@ -346,7 +393,9 @@ def apply_person(name, u, person, groups):
                 return
             user = create(name, u, groups, person.active, initial_password=False)
             say(
-                f"user {name}: was deleted, recreated with the same ID and no password;"
+                f"user {name}: was deleted, recreated with the same ID"
+                if u["builtIn"]
+                else f"user {name}: was deleted, recreated with the same ID and no password;"
                 " an admin can send a reset link"
             )
         else:
@@ -357,6 +406,8 @@ def apply_person(name, u, person, groups):
                     user.save()
                 say(f"user {name}: declared again" + ("" if person.active else ", still locked by an admin"))
             apply_managed(name, u, user, groups)
+        if u["builtIn"]:
+            apply_password(name, user)
         person.uuid, person.username, person.state, person.active = user.uuid, name, "managed", user.is_active
     if person is not None:
         person.save()
@@ -418,6 +469,8 @@ def changed_ids():
 
 def unique_ids():
     """Authentik refuses a second person with the same ID in its UI and API."""
+    if ObjectAttribute is None:
+        return
     user_type = ContentType.objects.get_for_model(User)
     if not ObjectAttribute.objects.filter(object_type=user_type, key=ID, enabled=True, is_unique=True).exists():
         ObjectAttribute.objects.update_or_create(
@@ -430,6 +483,63 @@ def unique_ids():
                 "is_unique": True,
             },
         )
+
+
+def reserved_names():
+    """Names held for accounts that don't exist yet: nobody else may have them."""
+    owned = {p.uuid for p in people_rows().values()}
+    for user in User.objects.exclude(uuid__in=owned):
+        if user.username.lower() in reserved:
+            problem(
+                f"user {user.username}: the username is reserved (reservedUsernames), for an account config"
+                " will make. Rename this one in Authentik."
+            )
+
+
+def rights():
+    """Roles given in Authentik to declared people and groups. Config doesn't
+    manage them, so they're only reported."""
+    try:
+        from guardian.models import RoleModelPermission, RoleObjectPermission
+    except ImportError:
+        return set()
+
+    def grants(role):
+        return RoleModelPermission.objects.filter(role=role).exists() or RoleObjectPermission.objects.filter(role=role).exists()
+
+    def label(role):
+        if role.name.startswith((MANAGED_ROLE_PREFIX_USER, MANAGED_ROLE_PREFIX_GROUP)):
+            return "permissions given directly" if grants(role) else None
+        return f'role "{role.name}"'
+
+    out = set()
+    for person in people_rows().values():
+        user = User.objects.filter(uuid=person.uuid).first()
+        if person.state != "managed" or user is None or not hasattr(user, "roles"):
+            continue
+        for role in user.roles.all():
+            what = label(role)
+            if what:
+                out.add(f"user {person.username}: {what}, in Authentik")
+    for name, group_uuid, _ in sql("select name, group_uuid, admin from firn.declared_group"):
+        group = Group.objects.filter(pk=group_uuid).first()
+        if group is None or not hasattr(group, "roles"):
+            continue
+        for role in group.all_roles():
+            what = label(role)
+            if what:
+                via = "" if group.roles.filter(pk=role.pk).exists() else " (from a group it's inside)"
+                out.add(f"group {name}: {what}{via}, in Authentik; its members have it")
+    return out
+
+
+def notes(found):
+    before = {r[0] for r in sql("select text from firn.notice")}
+    for text in sorted(found - before):
+        say(f"NOTE {text}. Config doesn't manage roles; remove it in Authentik if it shouldn't be there")
+        sql("insert into firn.notice (text) values (%s)", text)
+    for text in before - found:
+        sql("delete from firn.notice where text = %s", text)
 
 
 def run():
@@ -466,6 +576,8 @@ def run():
         for user in User.objects.filter(attributes__has_key=MARKER).exclude(uuid__in=owned):
             unmark(user)
             say(f"user {user.username}: marked as managed by config but isn't, marker removed")
+        reserved_names()
+        notes(rights())
 
 
 # Authentik's own admin group only exists once its blueprints applied.

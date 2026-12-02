@@ -1,7 +1,9 @@
 # services.firn.authentik.users and .groups: declared people are created,
 # kept as declared and never unlocked; existing ones are taken over only when
 # they match; removed ones are disabled and come back; what config doesn't
-# declare is left alone.
+# declare is left alone. Built-in accounts: made at once, password always
+# the file's, never taken over. Reserved usernames, and roles given in
+# Authentik reported once. The build refusals (evaluation).
 { pkgs, self }:
 let
   inherit (pkgs) lib;
@@ -11,6 +13,23 @@ let
     bob = "6a074758-8db6-3003-8ad5-fe6d1a3118a7";
     carol = "cccccccc-0000-4000-8000-00000000000c";
     dave = "dddddddd-0000-4000-8000-00000000000d";
+    monitor = "eeeeeeee-0000-4000-8000-00000000000e";
+    spare = "ffffffff-0000-4000-8000-00000000000f";
+    ghost = "99999999-0000-4000-8000-000000000009";
+  };
+  # Built-in: one a service signs in with, one with no password yet.
+  builtIns = {
+    monitor = {
+      id = ids.monitor;
+      builtIn = true;
+      passwordFile = "/run/test-secrets/monitor";
+      usedBy = [ "a dashboard" ];
+      groups = [ "readers" ];
+    };
+    spare = {
+      id = ids.spare;
+      builtIn = true;
+    };
   };
   alice = {
     id = ids.alice;
@@ -33,10 +52,58 @@ let
     displayName = "Dave";
     groups = [ "readers" ];
   };
+  # Other people; the built-in accounts stay.
   with' = users: {
-    configuration.services.firn.authentik.users = lib.mkForce users;
+    configuration.services.firn.authentik.users = lib.mkForce (users // builtIns);
   };
+
+  # What the build refuses.
+  evalUsers =
+    users:
+    (import "${pkgs.path}/nixos/lib/eval-config.nix" {
+      system = pkgs.stdenv.hostPlatform.system;
+      modules = [
+        self.nixosModules.authentik
+        {
+          system.stateVersion = "26.05";
+          services.firn.authentik = {
+            enable = true;
+            secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/key";
+            reservedUsernames = [ "alerts" ];
+            groups.readers = { };
+            inherit users;
+          };
+        }
+      ];
+    }).config;
+  mentions =
+    s: users:
+    lib.any (lib.hasInfix s) (
+      map (a: a.message) (lib.filter (a: !a.assertion) (evalUsers users).assertions)
+    );
 in
+assert mentions "passwordFile isn't set, but netdata signs in as monitor" {
+  monitor = {
+    id = ids.monitor;
+    builtIn = true;
+    usedBy = [ "netdata" ];
+  };
+};
+assert mentions "initialPasswordFile is for people" {
+  monitor = {
+    id = ids.monitor;
+    builtIn = true;
+    initialPasswordFile = "/run/secrets/x";
+  };
+};
+assert mentions "are for built-in accounts" {
+  alice = {
+    id = ids.alice;
+    passwordFile = "/run/secrets/x";
+  };
+};
+assert mentions "is in reservedUsernames" { Alerts.id = ids.alice; };
+assert !(mentions "services.firn.authentik.users" builtIns);
 pkgs.testers.runNixOSTest {
   name = "firn-authentik-users";
 
@@ -77,6 +144,7 @@ pkgs.testers.runNixOSTest {
           echo 'notes-client-secret-0123456789' > /run/test-secrets/notes
           echo 'alice-initial-pw-1' > /run/test-secrets/alice
           echo 'bob-initial-pw-1' > /run/test-secrets/bob
+          echo 'monitor-pw-1' > /run/test-secrets/monitor
         '';
       };
       systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
@@ -98,7 +166,8 @@ pkgs.testers.runNixOSTest {
           ops.admin = true;
           readers = { };
         };
-        users = { inherit alice bob; };
+        users = { inherit alice bob; } // builtIns;
+        reservedUsernames = [ "alerts" ];
         oidcClients.notes = {
           clientSecretFile = "/run/test-secrets/notes";
           redirectUris = [ "https://notes.example.com/cb" ];
@@ -117,8 +186,15 @@ pkgs.testers.runNixOSTest {
         no-bob = with' { inherit alice; };
         nobody = with' { };
         nobody-limited.configuration.services.firn.authentik = {
-          users = lib.mkForce { };
+          users = lib.mkForce builtIns;
           maxUserRemovals = 1;
+        };
+        ghost = with' {
+          inherit alice bob;
+          ghost = {
+            id = ids.ghost;
+            builtIn = true;
+          };
         };
         new-id = with' {
           inherit alice;
@@ -246,6 +322,73 @@ pkgs.testers.runNixOSTest {
       with subtest("a second run changes nothing"):
         out = apply()
         assert "user" not in out and "group" not in out, out
+
+      def password_hash(name):
+        return machine.succeed(f"sudo -u postgres psql -At authentik -c \"select password from authentik_core_user where username = '{name}'\"").strip()
+
+      with subtest("built-in accounts: there from the start, password always the file's"):
+        m, sp = user("monitor"), user("spare")
+        assert m["attributes"]["upn"] == ids["monitor"] and groups("monitor") == ["readers"], m
+        assert sp["attributes"]["upn"] == ids["spare"] and sp["is_active"], sp
+        assert password_ok("monitor", "monitor-pw-1")
+        assert password_hash("spare").startswith("!"), "spare has a usable password"
+        call("POST", f"/core/users/{m['pk']}/set_password/", {"password": "changed-elsewhere-1"})
+        call("POST", f"/core/users/{sp['pk']}/set_password/", {"password": "changed-elsewhere-2"})
+        out = apply()
+        assert "user monitor: password set from its file" in out and "user spare: no passwordFile, so no password" in out, out
+        assert password_ok("monitor", "monitor-pw-1") and not password_ok("monitor", "changed-elsewhere-1")
+        assert password_hash("spare").startswith("!")
+        assert "password" not in apply()
+
+      with subtest("a built-in account: locks kept, recreated with its ID and password"):
+        patch("monitor", is_active=False)
+        apply()
+        assert not user("monitor")["is_active"]
+        machine.succeed("firn-users unlock monitor")
+        call("DELETE", f"/core/users/{user('monitor')['pk']}/")
+        out = apply()
+        assert "user monitor: was deleted, recreated with the same ID" in out and "reset link" not in out, out
+        m = user("monitor")
+        assert m["attributes"]["upn"] == ids["monitor"] and groups("monitor") == ["readers"] and m["is_active"], m
+        assert password_ok("monitor", "monitor-pw-1")
+
+      with subtest("a built-in account is never taken over"):
+        add("ghost")
+        out = switch("ghost", ok=False)
+        assert "user ghost: a built-in account, but ghost already has" in out, out
+        assert "nixos-firn-managed" not in user("ghost")["attributes"]
+        call("DELETE", f"/core/users/{user('ghost')['pk']}/")
+        out = apply()
+        assert "user ghost: created" in out, out
+        assert user("ghost")["attributes"]["upn"] == ids["ghost"]
+        switch()
+        assert not user("ghost")["is_active"]
+
+      with subtest("a reserved username can't be had by anyone"):
+        add("Alerts")
+        out = apply(ok=False)
+        assert "user Alerts: the username is reserved" in out, out
+        call("DELETE", f"/core/users/{user('Alerts')['pk']}/")
+        apply()
+
+      with subtest("roles given in Authentik are reported, once"):
+        machine.succeed(
+          "ak shell -c \"from authentik.rbac.models import Role; from authentik.core.models import User, Group;"
+          " r = Role.objects.create(name='helpdesk'); User.objects.get(username='alice').roles.add(r);"
+          " Group.objects.get(name='readers').roles.add(r);"
+          " User.objects.get(username='bob').assign_perms_to_managed_role('authentik_core.view_user')\" >/dev/null 2>&1"
+        )
+        out = apply()
+        assert 'NOTE user alice: role "helpdesk", in Authentik' in out, out
+        assert 'NOTE group readers: role "helpdesk", in Authentik; its members have it' in out, out
+        assert "NOTE user bob: permissions given directly, in Authentik" in out, out
+        assert "NOTE" not in apply()
+        listed = machine.succeed("firn-users list")
+        assert "Given in Authentik, not by config:" in listed and "user bob: permissions given directly" in listed, listed
+        machine.succeed("ak shell -c \"from authentik.rbac.models import Role; Role.objects.filter(name='helpdesk').delete()\" >/dev/null 2>&1")
+        apply()
+        listed = machine.succeed("firn-users list")
+        assert "helpdesk" not in listed and "user bob: permissions given directly" in listed, listed
 
       with subtest("what config owns is put back, the password isn't touched"):
         call("POST", f"/core/users/{user('alice')['pk']}/set_password/", {"password": "alice-own-password-22"})
@@ -464,7 +607,7 @@ pkgs.testers.runNixOSTest {
         assert session("/core/users/me/") == "200" and session("/core/users/") == "200"
 
       with subtest("no password in the store, on a command line or in the journal"):
-        machine.fail("grep -rlE 'alice-initial|bob-initial' /etc/systemd/system/ ${nodes.machine.system.build.toplevel}/etc 2>/dev/null")
-        machine.fail("journalctl | grep -E 'alice-initial-pw|bob-initial-pw' | grep -v test-secrets")
+        machine.fail("grep -rlE 'alice-initial|bob-initial|monitor-pw' /etc/systemd/system/ ${nodes.machine.system.build.toplevel}/etc 2>/dev/null")
+        machine.fail("journalctl | grep -E 'alice-initial-pw|bob-initial-pw|monitor-pw' | grep -v test-secrets")
     '';
 }

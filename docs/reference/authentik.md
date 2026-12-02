@@ -18,7 +18,7 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [outposts](#outposts) | 8 | 1 |
 | [secrets](#secrets) | 7 | 1 |
 | [server](#server) | 13 | 1 |
-| [users](#users) | 9 | 3 |
+| [users](#users) | 13 | 3 |
 
 ## blueprints
 
@@ -798,6 +798,22 @@ broken config can't lock everybody out.
 - Type: unsigned integer, meaning >=0
 - Default: `5`
 
+### `reservedUsernames`
+
+Usernames held for accounts that don't exist in Authentik yet. Firn
+reports any account outside config that has one, and they can't be
+declared in `users`.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "alerts"
+  ]
+  ```
+
 ### `users`
 
 People config owns, keyed by username. Everyone else is managed in
@@ -806,6 +822,18 @@ deleted.
 
 - Type: attribute set of (submodule)
 - Default: `{ }`
+
+### `users.<name>.builtIn`
+
+An account the system itself relies on, such as an admin
+account or one a service signs in with, rather than a person.
+It's made on the first deploy even with no password, so its
+name and ID can't be taken first, and an existing account is
+never taken over in its place: the deploy fails instead. Its
+password is always `passwordFile`'s.
+
+- Type: boolean
+- Default: `false`
 
 ### `users.<name>.displayName`
 
@@ -843,10 +871,35 @@ different person, and applying it fails.
 
 ### `users.<name>.initialPasswordFile`
 
-Runtime path to a file holding the first password, readable
-by root. Set only when the person is first created; after
-that it's theirs. It reaches the unit as a systemd
-credential. null = no password: an admin sends a reset link.
+File with the person's first password, read at runtime. Used
+only when they're first created; after that the password is
+theirs. `null` = no password: an admin sends them a reset
+link. Not for built-in accounts: they have `passwordFile`.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
+
+### `users.<name>.passwordFile`
+
+Built-in accounts only: file with the password, read at
+runtime. A password changed in Authentik is set back to it
+within minutes. `null` = no password works, so nobody can sign
+in as it.
+
+- Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
+- Default: `null`
+
+### `users.<name>.usedBy`
+
+Built-in accounts only: what signs in as it. While this isn't
+empty, the build fails until `passwordFile` is set.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "netdata"
+  ]
+  ```

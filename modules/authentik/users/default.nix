@@ -31,7 +31,9 @@ let
         inherit (u) id email displayName;
         groups = unique u.groups;
         initialPassword = u.initialPasswordFile != null;
+        inherit (u) builtIn;
       }) cfg.users;
+      reserved = cfg.reservedUsernames;
       groups = mapAttrs (_: g: { inherit (g) admin; }) cfg.groups;
       maxRemovals = cfg.maxUserRemovals;
     }
@@ -94,10 +96,41 @@ in
               type = types.nullOr secretPath;
               default = null;
               description = ''
-                Runtime path to a file holding the first password, readable
-                by root. Set only when the person is first created; after
-                that it's theirs. It reaches the unit as a systemd
-                credential. null = no password: an admin sends a reset link.
+                File with the person's first password, read at runtime. Used
+                only when they're first created; after that the password is
+                theirs. `null` = no password: an admin sends them a reset
+                link. Not for built-in accounts: they have `passwordFile`.
+              '';
+            };
+            builtIn = mkOption {
+              type = types.bool;
+              default = false;
+              description = ''
+                An account the system itself relies on, such as an admin
+                account or one a service signs in with, rather than a person.
+                It's made on the first deploy even with no password, so its
+                name and ID can't be taken first, and an existing account is
+                never taken over in its place: the deploy fails instead. Its
+                password is always `passwordFile`'s.
+              '';
+            };
+            passwordFile = mkOption {
+              type = types.nullOr secretPath;
+              default = null;
+              description = ''
+                Built-in accounts only: file with the password, read at
+                runtime. A password changed in Authentik is set back to it
+                within minutes. `null` = no password works, so nobody can sign
+                in as it.
+              '';
+            };
+            usedBy = mkOption {
+              type = types.listOf types.str;
+              default = [ ];
+              example = [ "netdata" ];
+              description = ''
+                Built-in accounts only: what signs in as it. While this isn't
+                empty, the build fails until `passwordFile` is set.
               '';
             };
           };
@@ -127,6 +160,17 @@ in
         Groups to create, keyed by name. Members who aren't declared people
         are managed in Authentik. A group removed from here is left as it
         is.
+      '';
+    };
+
+    reservedUsernames = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      example = [ "alerts" ];
+      description = ''
+        Usernames held for accounts that don't exist in Authentik yet. Firn
+        reports any account outside config that has one, and they can't be
+        declared in `users`.
       '';
     };
 
@@ -182,6 +226,22 @@ in
               message = "services.firn.authentik.users: ${name} is reserved for Authentik's own accounts.";
             }
             {
+              assertion = !(u.builtIn && u.initialPasswordFile != null);
+              message = "services.firn.authentik.users.${name}: a built-in account's password is always its passwordFile's; initialPasswordFile is for people.";
+            }
+            {
+              assertion = u.builtIn || (u.passwordFile == null && u.usedBy == [ ]);
+              message = "services.firn.authentik.users.${name}: passwordFile and usedBy are for built-in accounts (builtIn = true). For a person, initialPasswordFile sets the first password.";
+            }
+            {
+              assertion = u.usedBy == [ ] || u.passwordFile != null;
+              message = "services.firn.authentik.users.${name}.passwordFile isn't set, but ${concatStringsSep ", " u.usedBy} signs in as ${name}.";
+            }
+            {
+              assertion = !(elem (toLower name) (map toLower cfg.reservedUsernames));
+              message = "services.firn.authentik.users: ${name} is in reservedUsernames.";
+            }
+            {
               assertion = all (g: cfg.groups ? ${g} || g == "authentik Admins") u.groups;
               message = "services.firn.authentik.users.${name}.groups: ${
                 concatStringsSep ", " (filter (g: !(cfg.groups ? ${g} || g == "authentik Admins")) u.groups)
@@ -205,12 +265,17 @@ in
           ExecStart = akPython ./scripts/users.py;
           WorkingDirectory = "/var/lib/authentik";
           TimeoutStartSec = 300;
-          LoadCredential = toList (akServiceProperties.LoadCredential or [ ]) ++ mapAttrsToList (
-            name: u: "user-${name}:${u.initialPasswordFile}"
-          ) (filterAttrs (_: u: u.initialPasswordFile != null) cfg.users);
+          LoadCredential =
+            toList (akServiceProperties.LoadCredential or [ ])
+            ++ mapAttrsToList (name: u: "user-${name}:${u.initialPasswordFile}") (
+              filterAttrs (_: u: u.initialPasswordFile != null) cfg.users
+            )
+            ++ mapAttrsToList (name: u: "password-${name}:${u.passwordFile}") (
+              filterAttrs (_: u: u.passwordFile != null) cfg.users
+            );
         };
       };
-      systemd.timers.firn-users = mkIf hasDeclared {
+      systemd.timers.firn-users = mkIf (hasDeclared || cfg.reservedUsernames != [ ]) {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "5min";
