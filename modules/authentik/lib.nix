@@ -1,4 +1,4 @@
-# Values and helpers the topic files share. Not a module: each imports it.
+# Values and helpers the topics share. Not a module: each imports it.
 {
   config,
   lib,

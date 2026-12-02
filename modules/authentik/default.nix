@@ -29,11 +29,11 @@
     ./blueprints.nix
     ./mfa.nix
     ./users
-    ./outposts.nix
+    ./outposts
     ./forward-auth.nix
-    ./oidc.nix
-    ./gate-groups.nix
-    ./directory
+    ./oidc
+    ./gate-groups
+    ./directory-source
     ./enrollment.nix
     ../../lib/state-option.nix
     ../tunnel

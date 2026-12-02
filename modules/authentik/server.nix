@@ -10,7 +10,7 @@
 with lib;
 let
   cfg = config.services.firn.authentik;
-  inherit (import ./common.nix { inherit config lib options pkgs; })
+  inherit (import ./lib.nix { inherit config lib options pkgs; })
     hasServerSecrets
     secretsEnvFile
     ;

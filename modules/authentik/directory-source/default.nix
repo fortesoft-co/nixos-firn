@@ -10,7 +10,7 @@ with lib;
 let
   cfg = config.services.firn.authentik;
   inherit (import ../../../lib/types.nix { inherit lib; }) secretPath;
-  inherit (import ../common.nix { inherit config lib options pkgs; })
+  inherit (import ../lib.nix { inherit config lib options pkgs; })
     directoryDeclared
     hasDirectory
     q
@@ -130,7 +130,7 @@ if source.bind_password != password:
 else:
     print(f"source {slug}: bind password already in sync")
 
-exec(open("${./directory-adopt.py}").read())
+exec(open("${./scripts/directory-adopt.py}").read())
 
 # A sync before the worker has applied a changed blueprint would still use
 # the old settings, and the next one is an hour away.
@@ -161,9 +161,9 @@ print(f"source {slug}: sync queued")
       ${concatStringsSep " \\\n      " akOptions} \
       --setenv SOURCE_SLUG="${ds.slug}" \
       --setenv ID_ATTRIBUTE="${toString ds.idAttribute}" \
-      --setenv ADOPT_SCRIPT="${./directory-adopt.py}" \
+      --setenv ADOPT_SCRIPT="${./scripts/directory-adopt.py}" \
       --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c 'exec(open("${./subject-map.py}").read())' \
+      -- ${managePy} shell -c 'exec(open("${./scripts/subject-map.py}").read())' \
       2>&1 | while IFS= read -r line; do
         case "$line" in
           "SUBJECT "*) printf '%s\n' "''${line#SUBJECT }" >> "$tmp" ;;
@@ -190,7 +190,7 @@ print(f"source {slug}: sync queued")
       --setenv MAX_PER_RUN="${toString ds.removeDeletedUsers.maxPerRun}" \
       --setenv KEEP_USER="${optionalString hasDirectory config.services.firn.directory.adminUsername}" \
       --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c 'exec(open("${./directory-prune.py}").read())' \
+      -- ${managePy} shell -c 'exec(open("${./scripts/directory-prune.py}").read())' \
       2>&1 | ${pkgs.coreutils}/bin/cat
   '';
 
@@ -214,7 +214,7 @@ print(f"source {slug}: sync queued")
       --setenv SOURCE_SLUG="${ds.slug}" \
       --setenv RESET_USER="$name" \
       --working-directory /var/lib/authentik \
-      -- ${managePy} shell -c 'exec(open("${./reset-user.py}").read())'
+      -- ${managePy} shell -c 'exec(open("${./scripts/reset-user.py}").read())'
   '';
 in
 {

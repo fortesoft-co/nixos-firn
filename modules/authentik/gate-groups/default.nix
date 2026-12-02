@@ -9,7 +9,7 @@
 with lib;
 let
   cfg = config.services.firn.authentik;
-  inherit (import ./common.nix { inherit config lib options pkgs; })
+  inherit (import ../lib.nix { inherit config lib options pkgs; })
     hasDirectory
     akRun
     ;
@@ -66,7 +66,7 @@ in
           TimeoutStartSec = 300;
         };
         script = akRun {
-          script = ./gate-groups.py;
+          script = ./scripts/gate-groups.py;
           environment.GATE = builtins.toJSON {
             groups = gateGroups;
             blueprints = gateBlueprints;

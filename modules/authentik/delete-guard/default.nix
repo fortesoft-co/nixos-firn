@@ -9,7 +9,7 @@
 with lib;
 let
   cfg = config.services.firn.authentik;
-  inherit (import ../common.nix { inherit config lib options pkgs; })
+  inherit (import ../lib.nix { inherit config lib options pkgs; })
     webDeclared
     hasLocalweb
     publicDomain
@@ -89,8 +89,8 @@ in
         after = [ "authentik.service" ];
         environment = optionalAttrs ds.enable { SOURCE_SLUG = ds.slug; };
         serviceConfig = akServiceProperties // {
-          ExecStart = "${pkgs.python3}/bin/python3 -I ${./delete-check.py} ${managePy} ${
-            if ds.enable then ./delete-check-query.py else ./delete-check-declared.py
+          ExecStart = "${pkgs.python3}/bin/python3 -I ${./scripts/delete-check.py} ${managePy} ${
+            if ds.enable then ./scripts/delete-check-query.py else ./scripts/delete-check-declared.py
           }";
           WorkingDirectory = "/var/lib/authentik";
           StandardInput = "socket";

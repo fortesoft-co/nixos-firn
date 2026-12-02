@@ -9,8 +9,8 @@
 with lib;
 let
   cfg = config.services.firn.authentik;
-  inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
-  inherit (import ./common.nix { inherit config lib options pkgs; })
+  inherit (import ../../../lib/types.nix { inherit lib; }) secretPath;
+  inherit (import ../lib.nix { inherit config lib options pkgs; })
     hasServerSecrets
     outpostTokens
     outpostEnvFile
@@ -23,7 +23,7 @@ let
   outpostSetup =
     type: outpostName:
     akRun {
-      script = ./outpost-setup.py;
+      script = ./scripts/outpost-setup.py;
       secretFile = outpostTokens.${type};
       environment = {
         OUTPOST_NAME = outpostName;

@@ -11,8 +11,8 @@ with lib;
 let
   cfg = config.services.firn.authentik;
   ds = cfg.directorySource;
-  inherit (import ../../lib/types.nix { inherit lib; }) secretPath;
-  inherit (import ./common.nix { inherit config lib options pkgs; })
+  inherit (import ../../../lib/types.nix { inherit lib; }) secretPath;
+  inherit (import ../lib.nix { inherit config lib options pkgs; })
     mkBlueprint
     akRun
     ;
@@ -34,7 +34,7 @@ let
   providerSecretSetup =
     name: secretFile:
     akRun {
-      script = ./provider-secret-setup.py;
+      script = ./scripts/provider-secret-setup.py;
       inherit secretFile;
       environment.PROVIDER_NAME = name;
     };
