@@ -28,6 +28,7 @@ services.firn.authentik = {
 - [Declared people](#declared-people)
 - [Joining and signing in](#joining-and-signing-in)
 - [User IDs apps see](#user-ids-apps-see)
+- [LDAP](#ldap)
 - [MFA](#mfa)
 - [Going public](#going-public)
 - [Anything else](#anything-else)
@@ -114,8 +115,7 @@ from the file on every boot, so a rebuilt database needs nothing by hand.
 `mode = "proxy"` makes the outpost itself the proxy (to `internalHost`)
 instead of nginx.
 
-The LDAP outpost (`outposts.ldap`) does the same for apps that only speak
-LDAP: they bind to it and see Authentik's people and groups.
+Apps that only speak LDAP read Authentik over [LDAP](#ldap).
 
 ## Declared people
 
@@ -313,6 +313,48 @@ rebuilt database with the same declared IDs is recognized by every app.
 
 A new person under an old username gets a new ID, so an app that matches
 people by ID never hands them the previous owner's account.
+
+## LDAP
+
+For apps that only speak LDAP, and hosts that show people and groups as
+their own (sssd, so files on shares have owners):
+
+```nix
+services.firn.authentik = {
+  ldap = {
+    enable = true;
+    baseDn = "dc=example,dc=com";
+    tokenKeyFile = "/run/secrets/authentik-ldap-token";   # openssl rand -hex 32
+    searchAccounts = [ "ldap-search" ];
+    groups = [ "files" ];               # who binds as themselves
+  };
+  users.ldap-search = {
+    id = "0b5c7d9e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+    uidNumber = 20010;
+    builtIn = true;
+    passwordFile = "/run/secrets/ldap-search";
+    usedBy = [ "sssd" ];
+  };
+};
+```
+
+People are under `ou=users,<baseDn>` as `cn=<username>`, groups under
+`ou=groups,<baseDn>`, each with its [uid or gid number](#uid-and-gid-numbers).
+
+- **Search accounts look everyone up.** Built-in accounts, so their
+  password is always the file's. They see every person and group, and are
+  the only ones who can: the role `firn-ldap-search` is held by exactly
+  them, set back if changed in Authentik. They need no `members` and no
+  second factor.
+- **People in `groups` bind as themselves**, for apps that check a
+  password over LDAP: members only, never someone disabled. They see only
+  themselves. With `mfa.enforce`, they add their authenticator code after
+  the password (`password;123456`); someone with only a passkey can't bind,
+  and a search account's password must not contain `;`.
+- **The rest of the login stays as it is.** Binds go through a sign-in
+  flow of their own, `firn-ldap`.
+- **This host only.** The outpost listens on `127.0.0.1:3389` (and LDAPS on
+  `127.0.0.1:6636`): a bind sends the password unencrypted.
 
 ## MFA
 

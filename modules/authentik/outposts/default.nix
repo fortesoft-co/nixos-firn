@@ -58,43 +58,14 @@ in
               '';
             };
           };
-          ldap = {
-            enable = mkEnableOption "the LDAP outpost, for apps that sign people in over LDAP";
-            listen = mkOption {
-              type = types.str;
-              default = "0.0.0.0:3389";
-              description = ''
-                Address and port the LDAP outpost listens on. The default reaches the
-                LAN (see `openFirewall`); `127.0.0.1:3389` keeps it to apps on this
-                host.
-              '';
-            };
-            tokenKeyFile = mkOption {
-              type = types.nullOr secretPath;
-              default = null;
-              description = ''
-                File with the LDAP outpost's token, read at runtime (`openssl rand -hex
-                32` makes one). Required when the outpost is on. It's set as the outpost's
-                token in Authentik on every start, so it survives a rebuilt database.
-              '';
-            };
-          };
         };
       };
       default = { };
       description = ''
-        Authentik's outposts. The proxy outpost checks sign-ins for `apps`; the
-        LDAP outpost serves apps that can only sign people in over LDAP. Each is
-        registered in Authentik with its token on every start, so nothing needs
-        setting up in the admin interface.
-      '';
-    };
-
-    openFirewall = mkOption {
-      type = types.bool;
-      default = true;
-      description = ''
-        Open TCP port 3389 in the firewall when the LDAP outpost is on.
+        Authentik's proxy outpost, which checks sign-ins for `apps`. It's
+        registered in Authentik with its token on every start, so nothing
+        needs setting up in the admin interface. The LDAP outpost is
+        `ldap`'s.
       '';
     };
   };
@@ -105,10 +76,6 @@ in
         {
           assertion = !(cfg.outposts.proxy.enable) || cfg.outposts.proxy.tokenKeyFile != null;
           message = "services.firn.authentik.outposts.proxy.enable requires outposts.proxy.tokenKeyFile (a runtime file containing the raw token key).";
-        }
-        {
-          assertion = !(cfg.outposts.ldap.enable) || cfg.outposts.ldap.tokenKeyFile != null;
-          message = "services.firn.authentik.outposts.ldap.enable requires outposts.ldap.tokenKeyFile (a runtime file containing the raw token key).";
         }
       ];
     }
@@ -163,25 +130,31 @@ in
       };
     })
 
-    (mkIf cfg.outposts.ldap.enable {
+    (mkIf cfg.ldap.enable {
       services.authentik-ldap = {
         enable = true;
         environmentFile = outpostEnvFile "ldap";
       };
       # The upstream authentik-ldap module only exposes listenMetrics; the LDAP
-      # listen address is the AUTHENTIK_LISTEN__LDAP env var.
+      # listen addresses are env vars. LDAPS too, which otherwise listens on
+      # every address.
+      # It exits while it has no provider, which firn-ldap.yaml gives it:
+      # start once that's applied (authentik-gate-groups waits for it), and
+      # keep trying rather than give up after a few quick failures.
+      systemd.services.authentik-ldap = {
+        after = [ "authentik-gate-groups.service" ];
+        wants = [ "authentik-gate-groups.service" ];
+        unitConfig.StartLimitIntervalSec = 0;
+        serviceConfig.RestartSec = "5s";
+      };
       systemd.services.authentik-ldap.environment = {
-        AUTHENTIK_LISTEN__LDAP = cfg.outposts.ldap.listen;
+        AUTHENTIK_LISTEN__LDAP = cfg.ldap.listen;
+        AUTHENTIK_LISTEN__LDAPS = "127.0.0.1:6636";
         AUTHENTIK_HOST = mkDefault "http://localhost:9000";
       }
       // optionalAttrs (effectiveDomain != null) {
         AUTHENTIK_HOST_BROWSER = mkDefault "http://${effectiveDomain}";
       };
-    })
-
-    # ── Firewall: LDAP outpost (LAN-bound by default) ──────────────────────
-    (mkIf (cfg.openFirewall && cfg.outposts.ldap.enable) {
-      networking.firewall.allowedTCPPorts = [ 3389 ];
     })
   ]);
 }

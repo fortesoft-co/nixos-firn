@@ -85,6 +85,7 @@
           web = import ./tests/web.nix { inherit pkgs self; };
           docs = import ./tests/docs.nix { inherit pkgs self; };
           authentik-oidc = import ./tests/authentik-oidc.nix { inherit pkgs self; };
+          authentik-ldap = import ./tests/authentik-ldap.nix { inherit pkgs self; };
           authentik-users = import ./tests/authentik-users.nix { inherit pkgs self; };
           authentik-joining = import ./tests/authentik-joining.nix { inherit pkgs self; };
           authentik-upgrade = import ./tests/authentik-upgrade.nix {

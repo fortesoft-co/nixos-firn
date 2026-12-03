@@ -63,8 +63,8 @@ let
     optionalAttrs (cfg.outposts.proxy.enable && cfg.outposts.proxy.tokenKeyFile != null) {
       proxy = cfg.outposts.proxy.tokenKeyFile;
     }
-    // optionalAttrs (cfg.outposts.ldap.enable && cfg.outposts.ldap.tokenKeyFile != null) {
-      ldap = cfg.outposts.ldap.tokenKeyFile;
+    // optionalAttrs (cfg.ldap.enable && cfg.ldap.tokenKeyFile != null) {
+      ldap = cfg.ldap.tokenKeyFile;
     };
 
   # Env files assembled by the authentik-secrets oneshot from the runtime

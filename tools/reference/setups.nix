@@ -42,9 +42,12 @@ let
           enable = true;
           tokenKeyFile = "/run/secrets/proxy-token";
         };
-        outposts.ldap = {
+        ldap = {
           enable = true;
+          baseDn = "dc=example,dc=com";
           tokenKeyFile = "/run/secrets/ldap-token";
+          groups = [ "family" ];
+          searchAccounts = [ "ldap-search" ];
         };
         apps.dashboard = {
           host = "https://dashboard.lan.example.com";
@@ -75,6 +78,13 @@ in
     };
     services.firn.authentik = {
       groups.family.gidNumber = 20100;
+      users.ldap-search = {
+        id = "0b5c7d9e-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+        uidNumber = 20002;
+        builtIn = true;
+        passwordFile = "/run/secrets/ldap-search";
+        usedBy = [ "sssd" ];
+      };
       users.alice = {
         id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";
         uidNumber = 20001;

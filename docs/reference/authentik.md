@@ -12,10 +12,11 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [forward-auth](#forward-auth) | 6 | 0 |
 | [gate-groups](#gate-groups) | 0 | 1 |
 | [joining](#joining) | 8 | 2 |
+| [ldap](#ldap) | 6 | 2 |
 | [member-lists](#member-lists) | 3 | 2 |
 | [mfa](#mfa) | 3 | 0 |
 | [oidc](#oidc) | 8 | 1 |
-| [outposts](#outposts) | 8 | 1 |
+| [outposts](#outposts) | 4 | 1 |
 | [secrets](#secrets) | 7 | 1 |
 | [server](#server) | 13 | 1 |
 | [users](#users) | 15 | 3 |
@@ -278,6 +279,85 @@ Heading of the join flow.
 - Type: string
 - Default: `"Create your account"`
 
+## ldap
+
+[`modules/authentik/ldap/default.nix`](../../modules/authentik/ldap/default.nix)
+
+Makes `firn-ldap.service`, `firn-ldap.timer`.
+
+### `ldap.baseDn`
+
+Where people and groups are found: `ou=users,<baseDn>` and
+`ou=groups,<baseDn>`. Required.
+
+- Type: null or string
+- Default: `null`
+- Example: `"dc=example,dc=com"`
+
+### `ldap.enable`
+
+Whether to enable people and groups over LDAP, through Authentik's LDAP outpost, for apps
+and hosts that only speak LDAP. Everyone appears with their uid number
+(see `users.<name>.uidNumber`).
+
+- Type: boolean
+- Default: `false`
+- Example: `true`
+
+### `ldap.groups`
+
+Declared groups whose members may bind as themselves, with their own
+password (and, with `mfa.enforce`, their authenticator code after a
+`;`: `password;123456`). Only `members` and admins get through,
+and someone with only a passkey can't. Empty: nobody binds as
+themselves, which is all an app that only looks people up needs.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "files"
+  ]
+  ```
+
+### `ldap.listen`
+
+Address and port the LDAP outpost listens on. Only this host: a
+bind sends the password unencrypted.
+
+- Type: string
+- Default: `"127.0.0.1:3389"`
+
+### `ldap.searchAccounts`
+
+Built-in accounts (`users.<name>.builtIn`) that bind to look up
+everyone: apps and hosts reading people and groups. They see every
+person and group, need no `members` and no second factor, and are
+the only accounts with that right (the role `firn-ldap-search`,
+set back if changed in Authentik). With `mfa.enforce`, their
+password must not contain `;`.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "ldap-search"
+  ]
+  ```
+
+### `ldap.tokenKeyFile`
+
+File with the LDAP outpost's token, read at runtime (`openssl rand
+-hex 32` makes one). Required. It's set as the outpost's token in
+Authentik on every start, so it survives a rebuilt database.
+
+- Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
+- Default: `null`
+
 ## member-lists
 
 [`modules/authentik/member-lists/default.nix`](../../modules/authentik/member-lists/default.nix)
@@ -442,48 +522,15 @@ the app after `authentik-provider-secret-setup.service`.
 
 Makes `authentik-outpost-setup.service`.
 
-### `openFirewall`
-
-Open TCP port 3389 in the firewall when the LDAP outpost is on.
-
-- Type: boolean
-- Default: `true`
-
 ### `outposts`
 
-Authentik's outposts. The proxy outpost checks sign-ins for `apps`; the
-LDAP outpost serves apps that can only sign people in over LDAP. Each is
-registered in Authentik with its token on every start, so nothing needs
-setting up in the admin interface.
+Authentik's proxy outpost, which checks sign-ins for `apps`. It's
+registered in Authentik with its token on every start, so nothing
+needs setting up in the admin interface. The LDAP outpost is
+`ldap`'s.
 
 - Type: submodule
 - Default: `{ }`
-
-### `outposts.ldap.enable`
-
-Whether to enable the LDAP outpost, for apps that sign people in over LDAP.
-
-- Type: boolean
-- Default: `false`
-- Example: `true`
-
-### `outposts.ldap.listen`
-
-Address and port the LDAP outpost listens on. The default reaches the
-LAN (see `openFirewall`); `127.0.0.1:3389` keeps it to apps on this
-host.
-
-- Type: string
-- Default: `"0.0.0.0:3389"`
-
-### `outposts.ldap.tokenKeyFile`
-
-File with the LDAP outpost's token, read at runtime (`openssl rand -hex
-32` makes one). Required when the outpost is on. It's set as the outpost's
-token in Authentik on every start, so it survives a rebuilt database.
-
-- Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
-- Default: `null`
 
 ### `outposts.proxy.enable`
 

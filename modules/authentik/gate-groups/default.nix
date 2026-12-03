@@ -23,6 +23,7 @@ let
         unique (
           concatMap (c: c.groups) (attrValues cfg.oidcClients)
           ++ concatMap (a: a.groups) (attrValues cfg.apps)
+          ++ optionals cfg.ldap.enable cfg.ldap.groups
         )
       );
 
@@ -30,12 +31,14 @@ let
 
   gateBlueprints =
     optional (any (c: c.groups != [ ]) (attrValues cfg.oidcClients)) "firn-oidc-clients.yaml"
-    ++ optional (any (a: a.groups != [ ]) (attrValues cfg.apps)) "firn-proxy-apps.yaml";
+    ++ optional (any (a: a.groups != [ ]) (attrValues cfg.apps)) "firn-proxy-apps.yaml"
+    # Also binds the search accounts, which firn-users makes.
+    ++ optional cfg.ldap.enable "firn-ldap.yaml";
 in
 {
   config = mkIf cfg.enable (mkMerge [
     # ── Groups apps are limited to ──────────────────────────────────────────
-    (mkIf (gateGroups != [ ]) {
+    (mkIf (gateBlueprints != [ ]) {
       systemd.services.authentik-gate-groups = {
         description = "Apply the apps limited to groups once the groups exist";
         after = [

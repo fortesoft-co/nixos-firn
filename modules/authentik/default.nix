@@ -33,6 +33,7 @@
     ./forward-auth.nix
     ./oidc
     ./gate-groups
+    ./ldap
     ./joining
     ./recovery.nix
     ./member-lists
