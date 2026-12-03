@@ -24,14 +24,14 @@ let
   usersConfig = pkgs.writeText "firn-users.json" (
     builtins.toJSON {
       users = mapAttrs (_: u: {
-        inherit (u) id email displayName;
+        inherit (u) id uidNumber email displayName;
         groups = unique u.groups;
         initialPassword = u.initialPasswordFile != null;
         inherit (u) builtIn;
       }) cfg.users;
       reserved = cfg.reservedUsernames;
       inherit (cfg) ownRoles;
-      groups = mapAttrs (_: g: { inherit (g) admin; }) cfg.groups;
+      groups = mapAttrs (_: g: { inherit (g) admin gidNumber; }) cfg.groups;
       maxRemovals = cfg.maxUserRemovals;
     }
   );
@@ -39,6 +39,13 @@ let
   duplicates = l: attrNames (filterAttrs (_: v: length v > 1) (groupBy id l));
 
   userValues = f: filter (v: v != null) (map f (attrValues cfg.users));
+
+  # uid and gid numbers: config pins from 20000-29999 (firn gives 30000 and
+  # up), one range for people and groups, since a person's own group has
+  # their number.
+  pinned = userValues (u: u.uidNumber) ++ filter (n: n != null) (mapAttrsToList (_: g: g.gidNumber) cfg.groups);
+  nextFree = findFirst (n: !elem n pinned) null (range 20000 29999);
+  numberType = types.nullOr (types.ints.between 20000 59999);
 
   usersCommand = pkgs.writeShellScriptBin "firn-users" ''
     export PATH=${makeBinPath [ pkgs.coreutils pkgs.gnused ]}:$PATH
@@ -68,6 +75,21 @@ in
                 one). Apps know the person by it, so it survives renames and
                 a rebuilt database. Never change it: that would be a
                 different person, and applying it fails.
+              '';
+            };
+            uidNumber = mkOption {
+              type = numberType;
+              default = null;
+              example = 20001;
+              description = ''
+                The person's uid number, also their own group's gid: who owns
+                their files, on shares and wherever Authentik's LDAP is read.
+                Required, unique among people and groups, from 20000-29999
+                (the build error names the next free one). Someone taken over
+                keeps the number they were given (30000 and up), as
+                `firn-users show` prints it. Never change it once files carry
+                it, and never reuse one: firn refuses a number it gave
+                before.
               '';
             };
             email = mkOption {
@@ -149,6 +171,17 @@ in
             default = false;
             description = "Whether members are Authentik admins.";
           };
+          options.gidNumber = mkOption {
+            type = numberType;
+            default = null;
+            example = 20100;
+            description = ''
+              The group's gid number: which group owns files. Required,
+              unique among people and groups, from 20000-29999 (the build
+              error names the next free one); a group taken over keeps the
+              one it was given, as `firn-users show-group` prints it.
+            '';
+          };
         }
       );
       default = { };
@@ -208,6 +241,10 @@ in
             message = "services.firn.authentik.users: usernames that differ only in case: ${concatStringsSep ", " (duplicates (map toLower (attrNames cfg.users)))}.";
           }
           {
+            assertion = duplicates (map toString pinned) == [ ];
+            message = "services.firn.authentik: uid/gid numbers declared twice: ${concatStringsSep ", " (duplicates (map toString pinned))}. People and groups share one range, since a person's own group has their number.";
+          }
+          {
             assertion = !(cfg.groups ? "authentik Admins");
             message = "services.firn.authentik.groups: \"authentik Admins\" is Authentik's own group; people can be put in it without declaring it.";
           }
@@ -217,6 +254,10 @@ in
             {
               assertion = u.id != null;
               message = "services.firn.authentik.users.${name}.id is missing. Make one with `uuidgen` and keep it forever; for someone who already exists, `firn-users show ${name}` on the server prints theirs.";
+            }
+            {
+              assertion = u.uidNumber != null;
+              message = "services.firn.authentik.users.${name}.uidNumber is missing: the number their files are owned by. The next free one is ${toString nextFree}; for someone who already exists, `firn-users show ${name}` on the server prints theirs.";
             }
             {
               assertion = builtins.match "[A-Za-z0-9][A-Za-z0-9._-]{0,149}" name != null;
@@ -249,7 +290,11 @@ in
               } not declared in services.firn.authentik.groups.";
             }
           ]) cfg.users
-        );
+        )
+        ++ mapAttrsToList (name: g: {
+          assertion = g.gidNumber != null;
+          message = "services.firn.authentik.groups.${name}.gidNumber is missing: the number its files are owned by. The next free one is ${toString nextFree}; for a group that already exists, `firn-users show-group ${name}` on the server prints its.";
+        }) cfg.groups;
     }
     {
       environment.systemPackages = [ usersCommand ];

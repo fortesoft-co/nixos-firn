@@ -307,8 +307,9 @@ in
 
   config = mkIf on (mkMerge [
     {
-      services.firn.authentik.groups.${members} = { };
-      services.firn.authentik.groups.${inviters} = { };
+      # The top of the range config picks from, out of the way.
+      services.firn.authentik.groups.${members}.gidNumber = mkDefault 29999;
+      services.firn.authentik.groups.${inviters}.gidNumber = mkDefault 29998;
       services.firn.authentik.ownRoles = [ roleName ];
       services.firn.authentik.generatedBlueprints."firn-joining.yaml" = joiningBlueprint;
 

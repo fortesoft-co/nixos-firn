@@ -125,13 +125,17 @@ in
 
     # The people config owns. Groups: who may use what.
     groups = {
-      admins.admin = true;                 # members are Authentik admins
-      family = { };
-      wiki-users = { };
+      admins = {
+        admin = true;                      # members are Authentik admins
+        gidNumber = 20100;
+      };
+      family.gidNumber = 20101;
+      wiki-users.gidNumber = 20102;
     };
     users = {
       alice = {
         id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";   # uuidgen, once
+        uidNumber = 20001;                 # who owns her files
         email = "alice@example.com";
         displayName = "Alice";
         groups = [ "members" "admins" "family" "wiki-users" ];
@@ -139,6 +143,7 @@ in
       };
       bob = {
         id = "0d9e3c7a-52b8-4f61-8e2d-9a4b7c1e6f30";
+        uidNumber = 20002;
         email = "bob@example.com";
         displayName = "Bob";
         groups = [ "members" "family" ];

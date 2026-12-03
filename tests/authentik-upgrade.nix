@@ -1,8 +1,9 @@
 # Upgrading Authentik keeps what firn records in its database: who config
-# owns, who it removed and who an admin locked. Starts on the previous
-# Authentik (the flake's authentik-nix-previous) with the modules as they
-# are, then switches to the current one; then the backup made before the
-# upgrade is restored into the current one, which migrates it again.
+# owns, who it removed, who an admin locked, and the uid/gid numbers. Starts
+# on the previous Authentik (the flake's authentik-nix-previous) with the
+# modules as they are, then switches to the current one; then the backup
+# made before the upgrade is restored into the current one, which migrates
+# it again.
 {
   pkgs,
   self,
@@ -15,15 +16,22 @@ let
     bob = "bbbbbbbb-0000-4000-8000-00000000000b";
     monitor = "eeeeeeee-0000-4000-8000-00000000000e";
   };
+  uids = {
+    alice = 20001;
+    bob = 20002;
+    monitor = 20003;
+  };
   people = {
     alice = {
       id = ids.alice;
+      uidNumber = uids.alice;
       email = "alice@example.com";
       groups = [ "ops" ];
       initialPasswordFile = "/run/test-secrets/alice";
     };
     monitor = {
       id = ids.monitor;
+      uidNumber = uids.monitor;
       builtIn = true;
       passwordFile = "/run/test-secrets/monitor";
       groups = [ "readers" ];
@@ -69,8 +77,11 @@ let
         secrets.AUTHENTIK_SECRET_KEY = "/run/test-secrets/ak-secret";
         bootstrap.passwordFile = "/run/test-secrets/ak-admin";
         groups = {
-          ops.admin = true;
-          readers = { };
+          ops = {
+            admin = true;
+            gidNumber = 20100;
+          };
+          readers.gidNumber = 20101;
         };
         users = people;
       };
@@ -88,6 +99,7 @@ pkgs.testers.runNixOSTest {
       # Bob, for the previous Authentik to remove.
       services.firn.authentik.users.bob = {
         id = ids.bob;
+        uidNumber = uids.bob;
         groups = [ "readers" ];
         initialPasswordFile = "/run/test-secrets/bob";
       };
@@ -114,8 +126,10 @@ pkgs.testers.runNixOSTest {
       def state():
         return {
           "people": db("select username || ' ' || state || ' ' || active from firn.person order by 1"),
-          "users": db("select username || ' ' || is_active || ' ' || (attributes->>'upn') from authentik_core_user where username in ('alice', 'bob', 'monitor') order by 1"),
+          "users": db("select username || ' ' || is_active || ' ' || (attributes->>'upn') || ' ' || (attributes->>'uidNumber') from authentik_core_user where username in ('alice', 'bob', 'monitor') order by 1"),
           "groups": db("select name || ' ' || admin from firn.declared_group order by 1"),
+          # Config's numbers; Authentik's own new groups may be given more.
+          "numbers": db("select number || ' ' || owner from firn.number where owner like 'person:%' or owner like 'declared-group:%' order by 1"),
         }
 
       def version():

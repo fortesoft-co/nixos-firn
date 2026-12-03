@@ -12,6 +12,11 @@ let
     carol = "cccccccc-0000-4000-8000-00000000000c";
     dave = "dddddddd-0000-4000-8000-00000000000d";
   };
+  uids = {
+    alice = 20001;
+    carol = 20002;
+    dave = 20003;
+  };
 
   driver = ./lib/drive.py;
 
@@ -27,8 +32,11 @@ let
           services.firn.authentik = lib.recursiveUpdate {
             enable = true;
             secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/key";
-            groups.ops.admin = true;
-            groups.readers = { };
+            groups.ops = {
+              admin = true;
+              gidNumber = 20100;
+            };
+            groups.readers.gidNumber = 20101;
           } settings;
         }
       ];
@@ -47,16 +55,19 @@ assert !(mentions "services.firn.authentik" { joining.offeredGroups = [ "readers
 assert warns "dave can't sign in" {
   users.dave = {
     id = ids.dave;
+    uidNumber = uids.dave;
     groups = [ "readers" ];
   };
 };
 assert !(warns "can't sign in" {
   users.alice = {
     id = ids.alice;
+    uidNumber = uids.alice;
     groups = [ "ops" ];
   };
   users.spare = {
     id = ids.carol;
+    uidNumber = uids.carol;
     builtIn = true;
   };
 });
@@ -114,14 +125,18 @@ pkgs.testers.runNixOSTest {
           recoveryCodes = false;
         };
         groups = {
-          ops.admin = true;
-          readers = { };
-          staff = { };
+          ops = {
+            admin = true;
+            gidNumber = 20100;
+          };
+          readers.gidNumber = 20101;
+          staff.gidNumber = 20102;
         };
         reservedUsernames = [ "alerts" ];
         users = {
           alice = {
             id = ids.alice;
+            uidNumber = uids.alice;
             email = "alice@example.com";
             groups = [
               "members"
@@ -130,6 +145,7 @@ pkgs.testers.runNixOSTest {
           };
           carol = {
             id = ids.carol;
+            uidNumber = uids.carol;
             email = "carol@example.com";
             groups = [
               "members"
@@ -140,6 +156,7 @@ pkgs.testers.runNixOSTest {
           # Declared, but not a member: can't sign in.
           dave = {
             id = ids.dave;
+            uidNumber = uids.dave;
             groups = [ "readers" ];
             initialPasswordFile = "/run/test-secrets/dave";
           };
@@ -284,6 +301,9 @@ pkgs.testers.runNixOSTest {
           assert b["type"] == "internal" and b["is_active"] and not b["is_superuser"], b
           assert len(b["attributes"]["upn"]) == 36 and b["attributes"]["upn"] not in ids.values(), b
           assert "nixos-firn-managed" not in b["attributes"], b
+          # A uid number at once, from those firn gives.
+          assert int(b["attributes"]["uidNumber"]) >= 30000, b
+          machine.fail("journalctl -u firn-users -o cat | grep 'user bob: given uidNumber'")
           bob_id = b["attributes"]["upn"]
 
       with subtest("the person who joined signs in with password and code"):

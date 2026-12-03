@@ -18,7 +18,7 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [outposts](#outposts) | 8 | 1 |
 | [secrets](#secrets) | 7 | 1 |
 | [server](#server) | 13 | 1 |
-| [users](#users) | 13 | 3 |
+| [users](#users) | 15 | 3 |
 
 ## blueprints
 
@@ -714,6 +714,17 @@ Whether members are Authentik admins.
 - Type: boolean
 - Default: `false`
 
+### `groups.<name>.gidNumber`
+
+The group's gid number: which group owns files. Required,
+unique among people and groups, from 20000-29999 (the build
+error names the next free one); a group taken over keeps the
+one it was given, as `firn-users show-group` prints it.
+
+- Type: null or integer between 20000 and 59999 (both inclusive)
+- Default: `null`
+- Example: `20100`
+
 ### `maxUserRemovals`
 
 Most people that removing them from users may disable at once. When
@@ -813,6 +824,21 @@ in as it.
 
 - Type: null or absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `null`
+
+### `users.<name>.uidNumber`
+
+The person's uid number, also their own group's gid: who owns
+their files, on shares and wherever Authentik's LDAP is read.
+Required, unique among people and groups, from 20000-29999
+(the build error names the next free one). Someone taken over
+keeps the number they were given (30000 and up), as
+`firn-users show` prints it. Never change it once files carry
+it, and never reuse one: firn refuses a number it gave
+before.
+
+- Type: null or integer between 20000 and 59999 (both inclusive)
+- Default: `null`
+- Example: `20001`
 
 ### `users.<name>.usedBy`
 

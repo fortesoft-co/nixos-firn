@@ -1,5 +1,5 @@
-# The firn-users command, inside `manage.py shell`. FIRN_ACTION: list, show
-# or unlock; FIRN_USER: the username for the last two. Lines for the person
+# The firn-users command, inside `manage.py shell`. FIRN_ACTION: list, show,
+# show-group or unlock; FIRN_USER: the user or group name for the last three. Lines for the person
 # at the terminal start with "FIRN ".
 import json
 import os
@@ -7,7 +7,7 @@ import re
 
 from django.db import connection, transaction
 
-from authentik.core.models import User, UserTypes
+from authentik.core.models import Group, User, UserTypes
 
 action, name = os.environ["FIRN_ACTION"], os.environ.get("FIRN_USER", "")
 
@@ -45,7 +45,10 @@ if action == "list":
     owned = states()
     for user in User.objects.filter(type__in=(UserTypes.INTERNAL, UserTypes.EXTERNAL)).order_by("username"):
         what = {"managed": "config", "removed": "removed from config"}.get(owned.get(user.uuid), "Authentik")
-        say(f"{user.username}\t{what}\t{'active' if user.is_active else 'disabled'}\t{user.attributes.get('upn', 'no ID')}")
+        say(
+            f"{user.username}\t{what}\t{'active' if user.is_active else 'disabled'}"
+            f"\t{user.attributes.get('upn', 'no ID')}\t{user.attributes.get('uidNumber', 'no uidNumber')}"
+        )
     with connection.cursor() as c:
         c.execute("select to_regclass('firn.notice') is not null")
         noticed = c.fetchone()[0]
@@ -59,19 +62,32 @@ if action == "list":
                     say(f"  {text}")
 elif action == "show":
     user = named()
-    if not user.attributes.get("upn"):
+    if not user.attributes.get("upn") or not str(user.attributes.get("uidNumber", "")).isdigit():
         fail(
-            f"{name} has no ID yet. They get one when they first sign in to an app, or from"
-            " firn-users within minutes (systemctl start firn-users); then run this again."
+            f"{name} has no ID or uidNumber yet. They get them from firn-users within minutes"
+            " (systemctl start firn-users); then run this again."
         )
     key = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_'-]*", name) else nix(name)
     say(f"services.firn.authentik.users.{key} = {{")
     say(f"  id = {nix(user.attributes['upn'])};")
+    say(f"  uidNumber = {int(user.attributes['uidNumber'])};")
     if user.email:
         say(f"  email = {nix(user.email)};")
     say(f"  displayName = {nix(user.name)};")
     groups = " ".join(nix(g) for g in sorted(user.groups.values_list("name", flat=True)))
     say(f"  groups = [ {groups} ];" if groups else "  groups = [ ];")
+    say("};")
+elif action == "show-group":
+    group = Group.objects.filter(name=name).first()
+    if group is None:
+        fail(f"no group {name}")
+    if not str(group.attributes.get("gidNumber", "")).isdigit():
+        fail(f"{name} has no gidNumber yet. firn-users gives one within minutes; then run this again.")
+    key = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_'-]*", name) else nix(name)
+    say(f"services.firn.authentik.groups.{key} = {{")
+    say(f"  gidNumber = {int(group.attributes['gidNumber'])};")
+    if group.is_superuser:
+        say("  admin = true;")
     say("};")
 elif action == "unlock":
     with transaction.atomic():

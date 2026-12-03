@@ -39,6 +39,10 @@ except ImportError:  # before Authentik 2026.8
     ObjectAttribute = None
 
 ID = "upn"  # what OIDC clients send as the user's ID (sub_mode user_upn)
+# POSIX numbers, read by the LDAP outpost (as strings; it ignores others).
+# A person's own group is their uidNumber.
+UID, GID = "uidNumber", "gidNumber"
+FIRST_GIVEN, LAST = 30000, 59999  # config pins from 20000; firn gives these
 MARKER = "nixos-firn-managed"
 FLAGS = (USER_ATTRIBUTE_CHANGE_USERNAME, USER_ATTRIBUTE_CHANGE_NAME, USER_ATTRIBUTE_CHANGE_EMAIL)
 PEOPLE = (UserTypes.INTERNAL, UserTypes.EXTERNAL)
@@ -89,7 +93,8 @@ class Person:
 def tables():
     if sql(
         "select to_regclass('firn.person') is not null and to_regclass('firn.declared_group') is not null"
-        " and to_regclass('firn.notice') is not null"
+        " and to_regclass('firn.notice') is not null and to_regclass('firn.number') is not null"
+        " and to_regprocedure('firn.give_number(text)') is not null"
     )[0][0]:
         return True
     if not wanted and not wanted_groups and not reserved:
@@ -106,7 +111,113 @@ def tables():
     )
     # Notes already printed, so each is printed once.
     sql("create table if not exists firn.notice (text text primary key)")
+    # Every uid/gid number ever given or pinned, and to whom, so none is
+    # given twice: files may still carry it. owner: user:<pk> or
+    # group:<pk> for numbers firn gave, person:<id> or declared-group:<name>
+    # for numbers config pins.
+    sql("create table if not exists firn.number (number integer primary key, owner text not null)")
+    # Also called by the join flow, so someone joining has a number at once.
+    sql(
+        "create or replace function firn.give_number(owner text) returns integer language plpgsql as $$"
+        " declare n integer;"
+        " begin"
+        "   perform pg_advisory_xact_lock(hashtext('firn.number'));"
+        f"   select greatest(coalesce(max(number), 0), {FIRST_GIVEN - 1}) + 1 into n from firn.number;"
+        f"   if n > {LAST} then raise exception 'no uid/gid numbers left (all of {FIRST_GIVEN}-{LAST} given)'; end if;"
+        "   insert into firn.number (number, owner) values (n, owner);"
+        "   return n;"
+        " end $$"
+    )
     return True
+
+
+# ── uid and gid numbers ─────────────────────────────────────────────────────
+
+
+def number_owner(owner):
+    """Who a recorded owner is, for messages."""
+    kind, _, key = owner.partition(":")
+    if kind == "person":
+        user = User.objects.filter(**{f"attributes__{ID}": key}).first()
+        return f"declared person {user.username if user else key}"
+    if kind == "declared-group":
+        return f"declared group {key}"
+    if kind == "user":
+        user = User.objects.filter(pk=key).first()
+        return user.username if user else "an account since deleted"
+    group = Group.objects.filter(pk=key).first()
+    return f"group {group.name}" if group else "a group since deleted"
+
+
+def claim(number, owner, was=None):
+    """Record that config pins `number` for `owner`. `was`: the owner it may
+    have been given to before being declared (the account taken over).
+    Returns why it can't be, or None."""
+    rows = sql("select owner from firn.number where number = %s", number)
+    if not rows:
+        if number >= FIRST_GIVEN:
+            return f"{number} is in {FIRST_GIVEN}-{LAST}, which firn gives out; pick one from 20000-{FIRST_GIVEN - 1}"
+        sql("insert into firn.number (number, owner) values (%s, %s)", number, owner)
+        return None
+    if rows[0][0] == owner:
+        return None
+    if was is not None and rows[0][0] == was:
+        sql("update firn.number set owner = %s where number = %s", owner, number)
+        return None
+    return f"{number} was given to {number_owner(rows[0][0])}; numbers are never given twice, files may still carry it"
+
+
+def holders(key, number, exclude=None):
+    """Accounts and groups that have `number`: a person's uidNumber is also
+    their own group's number, so both count."""
+    out = [u.username for u in User.objects.filter(**{f"attributes__{UID}": str(number)}) if u != exclude]
+    out += [f"group {g.name}" for g in Group.objects.filter(**{f"attributes__{GID}": str(number)}) if g != exclude]
+    return out
+
+
+def give_numbers():
+    """Everyone and every group without a number gets the next one. Numbers
+    set some other way are kept, as strings. Declared ones have theirs from
+    config (or a problem saying why not)."""
+    declared = {
+        User: {str(p.uuid) for p in people_rows().values() if p.state == "managed"},
+        Group: {str(r[0]) for r in sql("select group_uuid from firn.declared_group")},
+    }
+    # People and service accounts; not Authentik's own internal ones
+    # (outposts'), which never own files.
+    numbered = {
+        User: User.objects.filter(type__in=(*PEOPLE, UserTypes.SERVICE_ACCOUNT)),
+        Group: Group.objects.all(),
+    }
+    for model, key, kind in ((User, UID, "user"), (Group, GID, "group")):
+        for obj in numbered[model]:
+            if str(obj.uuid if model is User else obj.pk) in declared[model]:
+                continue
+            label = obj.username if model is User else f"group {obj.name}"
+            value = obj.attributes.get(key)
+            if value is None:
+                obj.attributes[key] = str(sql("select firn.give_number(%s)", f"{kind}:{obj.pk}")[0][0])
+                obj.save(update_fields=["attributes"])
+                say(f"{'user ' if model is User else ''}{label}: given {key} {obj.attributes[key]}")
+            elif isinstance(value, int) and not isinstance(value, bool):
+                obj.attributes[key] = str(value)
+                obj.save(update_fields=["attributes"])
+                say(f"{'user ' if model is User else ''}{label}: {key} {value} stored as text, as LDAP reads it")
+            elif not (isinstance(value, str) and value.isdigit()):
+                problem(f"{'user ' if model is User else ''}{label}: {key} {value!r} isn't a number")
+
+
+def unique_numbers():
+    """Two accounts or groups with the same number can't be told apart by
+    the files they own."""
+    seen = {}
+    for user in User.objects.filter(attributes__has_key=UID):
+        seen.setdefault(str(user.attributes[UID]), []).append(user.username)
+    for group in Group.objects.filter(attributes__has_key=GID):
+        seen.setdefault(str(group.attributes[GID]), []).append(f"group {group.name}")
+    for number, names in sorted(seen.items()):
+        if len(names) > 1:
+            problem(f"uid/gid number {number} is held by {' and '.join(sorted(names))}; files can't tell them apart")
 
 
 # ── Groups ─────────────────────────────────────────────────────────────────
@@ -161,13 +272,31 @@ def apply_groups():
                     else f"group {name}: created"
                 )
             else:
-                refused = new_admins(name, group) if g["admin"] else None
-                if refused:
-                    problem(refused)
+                refused = [new_admins(name, group) if g["admin"] else None]
+                have = group.attributes.get(GID)
+                if have is not None and str(have) != str(g["gidNumber"]):
+                    refused.append(
+                        f"group {name}: not taken over, its gidNumber is {have} and config says"
+                        f" {g['gidNumber']} (firn-users show-group {name} prints it as config)"
+                    )
+                if any(refused):
+                    for text in filter(None, refused):
+                        problem(text)
                     continue
                 say(f"group {name}: existed, now declared")
             sql("delete from firn.declared_group where group_uuid = %s", str(group.pk))
+        number, have = g["gidNumber"], group.attributes.get(GID)
         usable[name] = group
+        refused = claim(number, f"declared-group:{name}", was=f"group:{group.pk}")
+        if refused is None:
+            refused = next(iter(holders(GID, number, exclude=group)), None)
+            refused = refused and f"{refused} has it"
+        if refused:
+            problem(f"group {name}: gidNumber {refused}")
+        elif have != str(number):
+            group.attributes[GID] = str(number)
+            group.save(update_fields=["attributes"])
+            say(f"group {name}: gidNumber {number}" + (f" set from config (was {have})" if have is not None else ""))
         if g["admin"] and name in owned and name not in was_admin:
             refused = new_admins(name, group)
             if refused:
@@ -210,6 +339,8 @@ def others(user, **query):
 
 def attributes_for(u):
     out = {ID: u["id"], MARKER: True, USER_ATTRIBUTE_CHANGE_USERNAME: False}
+    if u["uidNumber"] is not None:
+        out[UID] = str(u["uidNumber"])
     if u["displayName"] is not None:
         out[USER_ATTRIBUTE_CHANGE_NAME] = False
     if u["email"] is not None:
@@ -227,6 +358,10 @@ def taken(name, u, user=None):
             out["email"] = f"the email address {u['email']} is {other.username}'s"
     for other in others(user, **{f"attributes__{ID}": u["id"]})[:1]:
         out["id"] = f"{other.username} has the ID {u['id']} too, so apps can't tell them apart"
+    if u["uidNumber"] is not None:
+        held = holders(UID, u["uidNumber"], exclude=user)
+        if held:
+            out["uidNumber"] = f"{held[0]} has the uidNumber {u['uidNumber']}"
     return out
 
 
@@ -283,6 +418,8 @@ def apply_managed(name, u, user, groups):
         user.name = u["displayName"]
     attributes = dict(user.attributes)
     want = attributes_for(u)
+    if "uidNumber" in clash:
+        want.pop(UID, None)
     for flag in FLAGS:
         if flag not in want and attributes.get(flag) is False:
             del attributes[flag]
@@ -349,6 +486,8 @@ def adopt(name, u, groups):
     have, want = set(user.groups.values_list("name", flat=True)), set(u["groups"])
     if have != want:
         differences.append(f"the groups are {', '.join(sorted(have)) or 'none'}")
+    if user.attributes.get(UID) is not None and str(user.attributes[UID]) != str(u["uidNumber"]):
+        differences.append(f"the uidNumber is {user.attributes[UID]}")
     differences += [text for key, text in taken(name, u, user).items() if key == "email"]
     if differences:
         problem(
@@ -381,6 +520,13 @@ def apply_password(name, user):
 
 
 def apply_person(name, u, person, groups):
+    current = User.objects.filter(uuid=person.uuid).first() if person else None
+    if current is None:
+        current = User.objects.filter(**{f"attributes__{ID}": u["id"]}).first()
+    refused = claim(u["uidNumber"], f"person:{u['id']}", was=f"user:{current.pk}" if current else None)
+    if refused:
+        problem(f"user {name}: uidNumber {refused}")
+        u = {**u, "uidNumber": None}
     if person is None:
         person = adopt(name, u, groups)
         if person is not None and u["builtIn"]:
@@ -590,6 +736,8 @@ def run():
             unmark(user)
             say(f"user {user.username}: marked as managed by config but isn't, marker removed")
         give_ids()
+        give_numbers()
+        unique_numbers()
         reserved_names()
         notes(rights())
 

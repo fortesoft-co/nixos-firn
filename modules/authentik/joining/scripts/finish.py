@@ -2,8 +2,9 @@
 # ID and its groups. True when done; on False the flow shows an error.
 # Runs as the body of a function, like invitation.py.
 #
-# The ID is set here, last, whatever the form or invitation held: "upn" is
-# the attribute firn's users.py keeps IDs in. The groups are members and
+# The ID and uid number are set here, last, whatever the form or invitation
+# held: "upn" is the attribute firn's users.py keeps IDs in, and the number
+# comes from firn.give_number, as firn-users gives them. The groups are members and
 # those the invitation gives (already checked against FIRN["offered"]),
 # found through firn's record of the groups config declares.
 import uuid
@@ -34,6 +35,9 @@ if missing:
     return False
 
 user.attributes["upn"] = str(uuid.uuid4())
+with connection.cursor() as cursor:
+    cursor.execute("select firn.give_number(%s)", [f"user:{user.pk}"])
+    user.attributes["uidNumber"] = str(cursor.fetchone()[0])
 user.save(update_fields=["attributes"])
 user.groups.add(*Group.objects.filter(pk__in=found.values()))
 ak_logger.info("firn join: account created", user=user.username, groups=names)

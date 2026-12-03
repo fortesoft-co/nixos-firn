@@ -17,10 +17,20 @@ let
     spare = "ffffffff-0000-4000-8000-00000000000f";
     ghost = "99999999-0000-4000-8000-000000000009";
   };
+  uids = {
+    alice = 20001;
+    bob = 20002;
+    carol = 20003;
+    dave = 20004;
+    monitor = 20005;
+    spare = 20006;
+    ghost = 20007;
+  };
   # Built-in: one a service signs in with, one with no password yet.
   builtIns = {
     monitor = {
       id = ids.monitor;
+      uidNumber = uids.monitor;
       builtIn = true;
       passwordFile = "/run/test-secrets/monitor";
       usedBy = [ "a dashboard" ];
@@ -28,11 +38,13 @@ let
     };
     spare = {
       id = ids.spare;
+      uidNumber = uids.spare;
       builtIn = true;
     };
   };
   alice = {
     id = ids.alice;
+    uidNumber = uids.alice;
     email = "alice@example.com";
     displayName = "Alice";
     groups = [
@@ -44,6 +56,7 @@ let
   # A member: signs in, with a session of his own.
   bob = {
     id = ids.bob;
+    uidNumber = uids.bob;
     groups = [
       "members"
       "readers"
@@ -52,6 +65,7 @@ let
   };
   dave = {
     id = ids.dave;
+    uidNumber = uids.dave;
     email = "dave@example.com";
     displayName = "Dave";
     groups = [ "readers" ];
@@ -74,7 +88,7 @@ let
             enable = true;
             secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/key";
             reservedUsernames = [ "alerts" ];
-            groups.readers = { };
+            groups.readers.gidNumber = 20101;
             inherit users;
           };
         }
@@ -89,6 +103,7 @@ in
 assert mentions "passwordFile isn't set, but netdata signs in as monitor" {
   monitor = {
     id = ids.monitor;
+    uidNumber = uids.monitor;
     builtIn = true;
     usedBy = [ "netdata" ];
   };
@@ -96,6 +111,7 @@ assert mentions "passwordFile isn't set, but netdata signs in as monitor" {
 assert mentions "initialPasswordFile is for people" {
   monitor = {
     id = ids.monitor;
+    uidNumber = uids.monitor;
     builtIn = true;
     initialPasswordFile = "/run/secrets/x";
   };
@@ -103,10 +119,27 @@ assert mentions "initialPasswordFile is for people" {
 assert mentions "are for built-in accounts" {
   alice = {
     id = ids.alice;
+    uidNumber = uids.alice;
     passwordFile = "/run/secrets/x";
   };
 };
-assert mentions "is in reservedUsernames" { Alerts.id = ids.alice; };
+assert mentions "is in reservedUsernames" {
+  Alerts = {
+    id = ids.alice;
+    uidNumber = uids.alice;
+  };
+};
+# uid numbers: required, the next free one named; never twice, people and
+# groups alike.
+assert mentions "alice.uidNumber is missing: the number their files are owned by. The next free one is 20000" {
+  alice.id = ids.alice;
+};
+assert mentions "uid/gid numbers declared twice: 20101" {
+  alice = {
+    id = ids.alice;
+    uidNumber = 20101;
+  };
+};
 assert !(mentions "services.firn.authentik.users" builtIns);
 pkgs.testers.runNixOSTest {
   name = "firn-authentik-users";
@@ -167,8 +200,11 @@ pkgs.testers.runNixOSTest {
           tokenFile = "/run/test-secrets/ak-token";
         };
         groups = {
-          ops.admin = true;
-          readers = { };
+          ops = {
+            admin = true;
+            gidNumber = 20100;
+          };
+          readers.gidNumber = 20101;
         };
         users = { inherit alice bob; } // builtIns;
         reservedUsernames = [ "alerts" ];
@@ -184,6 +220,7 @@ pkgs.testers.runNixOSTest {
           inherit alice bob dave;
           carol = {
             id = ids.carol;
+            uidNumber = uids.carol;
             groups = [ "readers" ];
           };
         };
@@ -197,6 +234,7 @@ pkgs.testers.runNixOSTest {
           inherit alice bob;
           ghost = {
             id = ids.ghost;
+            uidNumber = uids.ghost;
             builtIn = true;
           };
         };
@@ -204,6 +242,13 @@ pkgs.testers.runNixOSTest {
           inherit alice;
           bob = bob // {
             id = ids.carol;
+          };
+        };
+        # The first number firn gives, already someone else's.
+        taken-number = with' {
+          inherit bob;
+          alice = alice // {
+            uidNumber = 30000;
           };
         };
         # Each takes the name the other one frees.
@@ -216,7 +261,10 @@ pkgs.testers.runNixOSTest {
           methods = [ "totp" ];
         };
         admin-readers.configuration.services.firn.authentik.groups.readers.admin = true;
-        admin-team.configuration.services.firn.authentik.groups.team.admin = true;
+        admin-team.configuration.services.firn.authentik.groups.team = {
+          admin = true;
+          gidNumber = 20102;
+        };
       };
     };
 
@@ -229,6 +277,7 @@ pkgs.testers.runNixOSTest {
       auth = "-H 'Authorization: Bearer test-api-token-0123456789' -H 'Content-Type: application/json'"
       top = "${nodes.machine.system.build.toplevel}"
       ids = json.loads('${builtins.toJSON ids}')
+      uids = json.loads('${builtins.toJSON uids}')
 
       def get(path):
         return json.loads(machine.succeed(f"curl -sf {auth} '{api}{path}'"))
@@ -332,6 +381,63 @@ pkgs.testers.runNixOSTest {
       with subtest("a second run changes nothing"):
         out = apply()
         assert "user" not in out and "group" not in out, out
+
+      def number(name, kind="user"):
+        found = user(name) if kind == "user" else group(name)
+        return found["attributes"].get("uidNumber" if kind == "user" else "gidNumber")
+
+      with subtest("uid and gid numbers: config's, and everyone else's given"):
+        assert number("alice") == "20001" and number("monitor") == "20005", user("alice")
+        assert number("readers", "group") == "20101" and number("ops", "group") == "20100"
+        assert number("members", "group") == "29999" and number("inviters", "group") == "29998"
+        # Authentik's own: given from 30000, as text, each once.
+        given = [number("akadmin"), number("authentik%20Admins", "group")]
+        assert all(isinstance(n, str) and int(n) >= 30000 for n in given), given
+        assert len(set(given)) == len(given), given
+        shown = machine.succeed("firn-users show alice")
+        assert "uidNumber = 20001;" in shown, shown
+        shown = machine.succeed("firn-users show-group ops")
+        assert "gidNumber = 20100;" in shown and "admin = true;" in shown, shown
+        assert "\t20001" in machine.succeed("firn-users list")
+
+      with subtest("a pinned number is put back, a given one is kept"):
+        patch("alice", attributes={**user("alice")["attributes"], "uidNumber": "25000"})
+        call("PATCH", f"/core/groups/{group('readers')['pk']}/", {"attributes": {"gidNumber": "25001"}})
+        out = apply()
+        assert "user alice: attributes set from config" in out and number("alice") == "20001", out
+        assert "group readers: gidNumber 20101 set from config (was 25001)" in out, out
+        assert number("readers", "group") == "20101"
+        before = number("akadmin")
+        apply()
+        assert number("akadmin") == before
+
+      with subtest("numbers are never given twice"):
+        add("zed")
+        apply()
+        zed = int(number("zed"))
+        call("DELETE", f"/core/users/{user('zed')['pk']}/")
+        add("yan")
+        out = apply()
+        assert int(number("yan")) > zed, out
+        # Someone made with a number as a plain integer: kept, as text.
+        add("xia", attributes={"uidNumber": 30999})
+        assert "user xia: uidNumber 30999 stored as text" in apply()
+        assert number("xia") == "30999"
+
+      with subtest("a number firn gave someone else is refused in config"):
+        out = switch("taken-number", ok=False)
+        assert "user alice: uidNumber 30000 was given to" in out, out
+        assert number("alice") == "20001"
+        switch()
+
+      with subtest("two holding one number is reported"):
+        patch("yan", attributes={**user("yan")["attributes"], "uidNumber": "20002"})
+        out = apply(ok=False)
+        assert "uid/gid number 20002 is held by bob and yan" in out, out
+        patch("yan", attributes={**user("yan")["attributes"], "uidNumber": "31999"})
+        apply()
+        call("DELETE", f"/core/users/{user('yan')['pk']}/")
+        call("DELETE", f"/core/users/{user('xia')['pk']}/")
 
       def password_hash(name):
         return machine.succeed(f"sudo -u postgres psql -At authentik -c \"select password from authentik_core_user where username = '{name}'\"").strip()
@@ -478,7 +584,7 @@ pkgs.testers.runNixOSTest {
         assert "marker removed" in apply()
         # Bob's ID taken back, and a new one of her own.
         eve = user("eve")["attributes"]
-        assert list(eve) == ["upn"] and eve["upn"] != ids["bob"], eve
+        assert sorted(eve) == ["uidNumber", "upn"] and eve["upn"] != ids["bob"], eve
 
       with subtest("a taken address is reported, the rest still applies"):
         machine.succeed("""sudo -u postgres psql -At authentik -c "update authentik_core_user set email = 'ALICE@example.com' where username = 'eve'" """)
@@ -509,13 +615,15 @@ pkgs.testers.runNixOSTest {
         assert "recreated with the same ID and no password" in out, out
         b = user("bob")
         assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["members", "readers"], b
+        assert b["attributes"]["uidNumber"] == str(uids["bob"]), b
         assert not b["is_active"]
         machine.succeed("firn-users unlock bob")
         assert not password_ok("bob", "bob-initial-pw-1")
 
       with subtest("someone who exists is taken over only when everything matches"):
         add("carol", email="carol@example.com")
-        add("dave", email="dave@example.com", attributes={"upn": ids["dave"]})
+        # His uidNumber set by an admin, as config will have it.
+        add("dave", email="dave@example.com", attributes={"upn": ids["dave"], "uidNumber": str(uids["dave"])})
         patch("dave", name="Dave")
         out = switch("adopt", ok=False)
         assert "user carol: not created: the username is carol" in out, out
@@ -548,7 +656,7 @@ pkgs.testers.runNixOSTest {
         assert "managed there now" in out, out
         d = user("dave")
         assert d["is_active"] and groups("dave") == ["readers"], d
-        assert d["attributes"] == {"upn": ids["dave"]}, d
+        assert d["attributes"] == {"upn": ids["dave"], "uidNumber": str(uids["dave"])}, d
         apply()
         assert user("dave")["is_active"]
         out = switch("adopt", ok=False)
@@ -587,8 +695,12 @@ pkgs.testers.runNixOSTest {
         call("POST", f"/core/groups/{group('team')['pk']}/remove_user/", {"pk": user("mallory")["pk"]})
         call("POST", "/core/groups/", {"name": "inner", "parents": [group("team")["pk"]]})
         join("inner", "mallory")
-        assert "would make admins of people" in apply(ok=False)
+        out = apply(ok=False)
+        assert "would make admins of people" in out, out
         call("DELETE", f"/core/groups/{group('inner')['pk']}/")
+        # Made in the UI, it was given a number; config says another.
+        assert "group team: not taken over, its gidNumber is 3" in out, out
+        call("PATCH", f"/core/groups/{group('team')['pk']}/", {"attributes": {"gidNumber": "20102"}})
         assert "existed, now declared" in apply() and group("team")["is_superuser"]
         join("readers", "mallory")
         out = switch("admin-readers", ok=False)

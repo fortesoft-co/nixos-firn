@@ -74,9 +74,10 @@ in
       adapter.command = [ "/run/current-system/sw/bin/true" ];
     };
     services.firn.authentik = {
-      groups.family = { };
+      groups.family.gidNumber = 20100;
       users.alice = {
         id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";
+        uidNumber = 20001;
         groups = [
           "members"
           "family"

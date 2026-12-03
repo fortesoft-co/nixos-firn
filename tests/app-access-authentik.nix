@@ -12,6 +12,11 @@ let
     bob = "bbbbbbbb-0000-4000-8000-00000000000b";
     olga = "00000000-0000-4000-8000-0000000000aa";
   };
+  uids = {
+    alice = 20001;
+    bob = 20002;
+    olga = 20003;
+  };
 
   schema = pkgs.writeText "notes.sql" ''
     CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT, sso_id TEXT,
@@ -96,12 +101,16 @@ pkgs.testers.runNixOSTest {
           tokenFile = "/run/test-secrets/ak-token";
         };
         groups = {
-          readers = { };
-          ops.admin = true;
+          readers.gidNumber = 20101;
+          ops = {
+            admin = true;
+            gidNumber = 20100;
+          };
         };
         users = {
           alice = {
             id = ids.alice;
+            uidNumber = uids.alice;
             groups = [
               "members"
               "readers"
@@ -110,10 +119,12 @@ pkgs.testers.runNixOSTest {
           };
           bob = {
             id = ids.bob;
+            uidNumber = uids.bob;
             groups = [ "members" ];
           };
           olga = {
             id = ids.olga;
+            uidNumber = uids.olga;
             groups = [
               "members"
               "ops"

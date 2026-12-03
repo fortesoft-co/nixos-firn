@@ -122,11 +122,15 @@ LDAP: they bind to it and see Authentik's people and groups.
 ```nix
 services.firn.authentik = {
   groups = {
-    family = { };
-    operators.admin = true;             # members are Authentik admins
+    family.gidNumber = 20100;
+    operators = {
+      admin = true;                     # members are Authentik admins
+      gidNumber = 20101;
+    };
   };
   users.alice = {
     id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";      # uuidgen, once
+    uidNumber = 20001;                  # who owns her files
     email = "alice@example.com";
     displayName = "Alice";
     groups = [ "family" "operators" ];
@@ -142,7 +146,7 @@ others; it fails the unit, and with it the deploy's report.
 
 | | Config owns it | Left to people |
 |---|---|---|
-| ID, username, existence | always | |
+| ID, uid number, username, existence | always | |
 | Email, display name | when set | when `null` |
 | Groups | the full set; anything else is taken away | |
 | Password | `initialPasswordFile`, once at creation | afterwards, with MFA and sessions |
@@ -151,6 +155,8 @@ others; it fails the unit, and with it the deploy's report.
 - **The ID is permanent.** Apps know the person by it, so a rename keeps
   their accounts and a database rebuilt from nothing still has the same
   people. Any UUID version works. Changing it fails.
+- **The uid number owns their files**, on shares and wherever Authentik's
+  LDAP is read; see [uid and gid numbers](#uid-and-gid-numbers).
 - **People can't change what config owns** in their settings: the username,
   and email and display name when set. An admin's edits are put back.
 - **A deactivated person stays deactivated**, whatever config says. Root can
@@ -169,8 +175,27 @@ others; it fails the unit, and with it the deploy's report.
 Declaring an account that exists takes it over only if the ID and everything
 else declared, groups included, already match. Otherwise that person is
 skipped, the differences are listed, and nothing of theirs changes.
-`firn-users show <name>` prints an account as config. `firn-users list` shows
-everyone and who manages them.
+`firn-users show <name>` prints an account as config, and `firn-users
+show-group <name>` a group. `firn-users list` shows everyone and who
+manages them.
+
+### uid and gid numbers
+
+Every person and group in Authentik has a number, as Linux and file shares
+know them: `uidNumber` for people (also their own group's), `gidNumber` for
+groups. They're kept in Authentik as attributes, which its LDAP outpost
+hands out.
+
+- **Declared people and groups have theirs in config**, from 20000-29999,
+  each once; the build error for a missing one names the next free one.
+  firn's own groups take the top: `members` 29999, `inviters` 29998.
+- **Everyone else is given one** from 30000 up: when they join, or from
+  `firn-users` within minutes.
+- **A number is never given twice**, even after its owner is deleted:
+  files may still carry it. firn refuses a number in config it gave to
+  someone else, and reports two accounts holding the same one.
+- **Taking over** someone or a group keeps the number they were given:
+  `firn-users show <name>` and `firn-users show-group <name>` print it.
 
 ### Removing someone
 
@@ -198,6 +223,7 @@ service signs in with.
 ```nix
 services.firn.authentik.users.monitor = {
   id = "2b4e8f1a-7c3d-4e9b-a1f0-5d6c7b8a9e0f";
+  uidNumber = 20002;
   builtIn = true;
   passwordFile = "/run/secrets/monitor";
   usedBy = [ "the dashboard" ];
@@ -231,7 +257,7 @@ Nothing is removed.
 
 ```nix
 services.firn.authentik = {
-  groups.git-users = { };
+  groups.git-users.gidNumber = 20102;
   joining.offeredGroups = [ "git-users" ];   # what an invitation may give
   users.alice.groups = [ "members" ];        # declared people who sign in
 };
