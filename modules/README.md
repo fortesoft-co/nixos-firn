@@ -14,7 +14,7 @@ One folder per module. Inside it, one topic per file:
 - **Shared helpers** go in the module's `lib.nix`, which is not a module:
   topics import it.
 
-Modules written before these rules (accounts, alerts, directory) follow them
+Modules written before these rules (alerts, directory) follow them
 when they're next reworked.
 
 Each option's description is published as is in `docs/reference/`, which

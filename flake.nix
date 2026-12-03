@@ -28,7 +28,7 @@
         dns = ./modules/dns;
         web = ./modules/web;
         directory = ./modules/directory;
-        accounts = ./modules/accounts;
+        appAccess = ./modules/app-access;
         alerts = ./modules/alerts;
         authentik = {
           imports = [
@@ -42,7 +42,7 @@
             self.nixosModules.web
             self.nixosModules.directory
             self.nixosModules.authentik
-            self.nixosModules.accounts
+            self.nixosModules.appAccess
             self.nixosModules.alerts
             nixos-cloudflared.nixosModules.default
           ];
@@ -80,7 +80,8 @@
         in
         {
           directory = import ./tests/directory.nix { inherit pkgs self; };
-          accounts = import ./tests/accounts.nix { inherit pkgs self; };
+          app-access = import ./tests/app-access.nix { inherit pkgs self; };
+          app-access-authentik = import ./tests/app-access-authentik.nix { inherit pkgs self; };
           state = import ./tests/state.nix { inherit pkgs self; };
           alerts = import ./tests/alerts.nix { inherit pkgs self; };
           dns = import ./tests/dns.nix { inherit pkgs self; };

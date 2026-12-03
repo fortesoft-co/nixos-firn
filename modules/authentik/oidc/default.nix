@@ -15,7 +15,29 @@ let
   inherit (import ../lib.nix { inherit config lib options pkgs; })
     mkBlueprint
     akRun
+    expressionPolicy
+    policyBinding
     ;
+
+  # Apps get the person's ID (the attribute upn) as their user ID: the
+  # declared one, or the one firn gives everyone else. Authentik's own
+  # hashed ID otherwise (the directory's people when it has no ID for them).
+  upnSubject = !ds.enable || ds.idAttribute != null;
+
+  # Someone made in Authentik's UI has no ID until firn-users gives one;
+  # signing in to an app gives it right away, so the app never sees another.
+  giveId =
+    expressionPolicy "give-id" "firn-give-id" ''
+      import uuid
+      user = request.user
+      attributes = getattr(user, "attributes", None)
+      if attributes is not None and getattr(user, "pk", None) and not attributes.get("upn"):
+          attributes["upn"] = str(uuid.uuid4())
+          user.save(update_fields=["attributes"])
+          ak_logger.info("firn: ID given at sign-in", user=user.username)
+      return True
+    ''
+    ++ policyBinding "!KeyOf auth-flow" "!KeyOf give-id" false;
 
   # OAuth2 provider client secrets (providerSecrets): name → runtime file. The
   # authentik-provider-secret-setup oneshot waits for the provider (created
@@ -63,6 +85,7 @@ let
       "    state: present"
       "    attrs: {}"
     ]
+    ++ optionals (!ds.enable) giveId
     ++ flatten (
       mapAttrsToList (slug: c: [
         "  - model: authentik_providers_oauth2.oauth2provider"
@@ -77,9 +100,7 @@ let
         "      grant_types: [authorization_code, refresh_token]"
         "      client_id: ${builtins.toJSON c.clientId}"
       ]
-      # The directory ID when the user has one (directorySource.idAttribute),
-      # Authentik's hashed ID otherwise: user_upn falls back to it.
-      ++ optional (ds.idAttribute != null) "      sub_mode: user_upn"
+      ++ optional upnSubject "      sub_mode: user_upn"
       ++ [
         "      authorization_flow: !KeyOf auth-flow"
         "      invalidation_flow: !KeyOf inv-flow"

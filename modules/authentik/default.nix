@@ -37,6 +37,7 @@
     ./enrollment.nix
     ./joining
     ./recovery.nix
+    ./member-lists
     ../../lib/state-option.nix
     ../tunnel
   ];

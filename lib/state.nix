@@ -80,10 +80,10 @@ with lib;
               if [ -d "$old" ] && [ ! -L "$old" ] && ! mountpoint -q "$old" \
                 && [ -n "$(ls -A "$old")" ]; then
                 echo "copying $old into $src (the original stays)"
-                cp -a "$old"/. "$partial"/
                 # Top-level symlinks point into a DynamicUser's private
                 # directory; that copy comes from its own oldPaths entry.
-                find "$partial" -mindepth 1 -maxdepth 1 -type l -delete
+                find "$old" -mindepth 1 -maxdepth 1 ! -type l \
+                  -exec cp -a -t "$partial"/ {} +
               fi
             done
             if [ ! -e "$src" ] || rmdir "$src" 2>/dev/null; then

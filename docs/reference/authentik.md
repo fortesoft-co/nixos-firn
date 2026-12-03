@@ -13,7 +13,8 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [enrollment](#enrollment) | 7 | 0 |
 | [forward-auth](#forward-auth) | 6 | 0 |
 | [gate-groups](#gate-groups) | 0 | 1 |
-| [joining](#joining) | 7 | 2 |
+| [joining](#joining) | 8 | 2 |
+| [member-lists](#member-lists) | 3 | 2 |
 | [mfa](#mfa) | 3 | 0 |
 | [oidc](#oidc) | 8 | 1 |
 | [outposts](#outposts) | 8 | 1 |
@@ -403,6 +404,19 @@ Makes `authentik-gate-groups.service`.
 
 Makes `firn-joining.service`, `firn-joining.timer`.
 
+### `joining.heldNamesDir`
+
+Directory where apps list the usernames they still have accounts
+under, one file per app, one name per line (services.firn.appAccess
+writes them; files starting with a dot are skipped). Someone joining
+can't take those names, so a newcomer can't inherit someone's old
+account in an app. A name is free once every app has let go of it:
+delete the old account in the app.
+
+- Type: string
+- Read-only
+- Default: `"/run/firn-held-names"`
+
 ### `joining.inviteDays`
 
 Longest an invitation stays valid. One made longer, or not single
@@ -478,6 +492,49 @@ Heading of the join flow.
 
 - Type: string
 - Default: `"Create your account"`
+
+## member-lists
+
+[`modules/authentik/member-lists/default.nix`](../../modules/authentik/member-lists/default.nix)
+
+Makes `firn-member-lists.service`, `firn-member-lists.timer`.
+
+### `memberLists.adminsFile`
+
+The Authentik admins who are enabled, in the same form as the group files.
+
+- Type: string
+- Read-only
+- Default: `"/run/firn-authentik/admins"`
+
+### `memberLists.dir`
+
+Directory with a file per group in `groups`, one person per line:
+"<ID> <username>", the ID being the one apps get. Disabled people
+are left out; someone in a group inside another counts as in both.
+Updated every minute, each file replaced only when it changed. A
+group Authentik doesn't have gets no file. Mode 0644: IDs and
+usernames only.
+
+- Type: string
+- Read-only
+- Default: `"/run/firn-authentik/members"`
+
+### `memberLists.groups`
+
+Groups to list in `dir`. services.firn.appAccess adds the groups its
+apps use; add others for scripts of your own. Empty: no lists, and
+no unit.
+
+- Type: list of string
+- Default: `[ ]`
+- Example:
+
+  ```nix
+  [
+    "git-users"
+  ]
+  ```
 
 ## mfa
 

@@ -270,8 +270,9 @@ groups, `members` and `inviters`.
   `groups`, or outlive its inviter's right to invite. Each works once, for
   at most `inviteDays` (14): one made otherwise is changed within minutes,
   and refused if it's used before then. The form refuses usernames and
-  emails that are taken (in any case), declared or reserved, and
-  Authentik's own (`akadmin`, `ak-…`).
+  emails that are taken (in any case), declared or reserved, Authentik's
+  own (`akadmin`, `ak-…`), and usernames an app still has an account
+  under ([app access](app-access.md) lists them).
 - **Closed** (`joining.mode = "closed"`): only admins add people. The join
   flow, every invitation and the inviters' rights are removed.
 
@@ -304,8 +305,8 @@ directory with `bindPasswordFile` as its password.
   `maxPerRun` removes none and fails `authentik-directory-prune.service`, as
   does a search that fails or finds nobody. Superusers are never removed.
   Apps that keep their own copy of the account keep it, data and all, but
-  no longer let the person sign in (see [accounts](accounts.md) for the
-  other ways in).
+  no longer let the person sign in (see [app access](app-access.md) for
+  the other ways in).
 - **Locking out, keeping the account:** deactivate the user in Authentik.
 - **Deleting a directory user in Authentik is refused** (through firn's
   nginx), with a message saying why: the directory still has them, and the
@@ -317,9 +318,16 @@ directory with `bindPasswordFile` as its password.
 
 ## User IDs apps see
 
-OIDC apps know each person by the ID Authentik sends (`sub`). With the
-directory, that is the directory account's own ID (`idAttribute`,
-`entryUUID`), stored on the Authentik user by the sync:
+OIDC apps know each person by the ID Authentik sends (`sub`).
+
+**People in Authentik** (no directory): the person's ID, kept in Authentik
+as the attribute `upn`. Declared people have the `id` config gives them;
+anyone else gets a new one when they first sign in to an app, or from
+`firn-users` within minutes. It never changes, so a rebuilt database with
+the same declared IDs is recognized by every app.
+
+**With the directory**, it is the directory account's own ID
+(`idAttribute`, `entryUUID`), stored on the Authentik user by the sync:
 
 - **It survives Authentik.** A user deleted in Authentik and brought back
   by the sync has the same ID, so apps still recognize them.
@@ -333,8 +341,9 @@ Apps that already knew people by Authentik's hashed ID (a directory added
 later, or an existing install) learn the new one from
 `directorySource.subjectMap`: a file of `<old ID> <new ID>` lines, written
 from the directory before the sync switches anyone over and refreshed every
-10 minutes. [accounts](accounts.md) watches it and links each account to
-its new ID, keeping the old one, so nobody's sign-in breaks in the switch.
+10 minutes. Link each app's accounts to the new ID from it before the
+switch. ([App access](app-access.md) no longer does this: without the
+directory, IDs don't change.)
 
 ## Inviting people into the directory
 

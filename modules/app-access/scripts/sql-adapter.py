@@ -2,20 +2,19 @@
 
   sql-adapter.py <config.json> <op> [args...]
 
-The config (non-secret, from services.firn.accounts.<app>.sql) names the
-database (sqlite3 file, or postgres through psql over a local socket) and
-the SQL for each op. Ops without SQL aren't offered in describe.
+The config (non-secret, from services.firn.appAccess.<app>.adapter.sql)
+names the database (sqlite3 file, or postgres through psql over a local
+socket) and the SQL for each op. Ops without SQL aren't offered in describe.
 
   list     rows of (id, name, subject, blocked), one per subject; an
            account without subjects has one row with subject NULL
   names    rows of (name)
   block, unblock, revoke    statements run with :id
-  link                      statements run with :id and :subject
 
 Statements of one op run in one transaction. Parameters are bound by
 sqlite3; for psql they're inlined as quoted literals and the SQL goes on
-stdin, never on a command line. Write :id and :subject only where a value
-belongs, not inside string literals.
+stdin, never on a command line. Write :id only where a value belongs,
+not inside string literals.
 """
 
 import json
@@ -72,7 +71,7 @@ class Postgres:
 cfg = json.load(open(sys.argv[1]))
 op, args = sys.argv[2], sys.argv[3:]
 q = cfg["queries"]
-offered = [o for o in ("block", "unblock", "revoke", "link") if q.get(o)]
+offered = [o for o in ("block", "unblock", "revoke") if q.get(o)]
 
 
 def db():
@@ -99,13 +98,9 @@ elif op == "list":
 elif op == "names":
     out({"names": [str(r[0]) for r in db().rows(q["names"]) if r[0] is not None]})
 elif op in offered:
-    want = 2 if op == "link" else 1
-    if len(args) != want:
-        sys.exit("%s takes %d argument(s)" % (op, want))
-    params = {"id": args[0]}
-    if op == "link":
-        params["subject"] = args[1]
-    db().run(q[op], params)
+    if len(args) != 1:
+        sys.exit("%s takes one argument: the account's id" % op)
+    db().run(q[op], {"id": args[0]})
     out({})
 else:
     sys.exit("unknown op: %s" % op)

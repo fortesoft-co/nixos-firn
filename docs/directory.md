@@ -4,9 +4,8 @@
 
 The user directory: [lldap](https://github.com/lldap/lldap) with users and
 groups declared in config. It belongs to no app and no identity provider.
-[authentik](authentik.md) syncs from it, LDAP-only apps can bind to it, and
-[accounts](accounts.md) reads its group files. Replace any of them and the
-people stay.
+[authentik](authentik.md) syncs from it, and LDAP-only apps can bind to
+it. Replace either and the people stay.
 
 ```nix
 services.firn.directory = {
@@ -78,8 +77,9 @@ The first field is the account's directory ID (`entryUUID`), which is also
 the ID Authentik sends apps. `firn-directory-groups.service` writes them
 after provisioning and every 10 minutes, replacing a file only when it
 changed, so a path unit watching it fires only on real changes. They hold
-usernames and IDs, nothing secret (mode 0644). [accounts](accounts.md)
-uses them to block people who left a group.
+usernames and IDs, nothing secret (mode 0644), for scripts of your own.
+[App access](app-access.md) reads Authentik's lists instead, which follow
+the directory through the sync.
 
 ## Enrollment endpoint
 
@@ -100,8 +100,8 @@ build a different front end.
 `enrollment.heldNamesDir` (`/run/firn-directory/held-names`) is where apps
 list the usernames they still have accounts under, one file per app, one
 name per line. Sign-up refuses those names, so a newcomer can't take over
-an old account an app still keeps under that name. [accounts](accounts.md)
-writes these files for you. A name is free again once every app has let go
+an old account an app still keeps under that name.
+[App access](app-access.md) writes these files for you. A name is free again once every app has let go
 of it, which is an admin step: delete the old account in the app.
 
 ## Keeping the directory

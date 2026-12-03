@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import time
+import uuid
 
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
@@ -485,6 +486,16 @@ def unique_ids():
         )
 
 
+def give_ids():
+    """Everyone gets an ID, those made in Authentik's UI too: it's what apps
+    know a person by. The sign-in to an app gives one as well (firn-give-id),
+    so this only catches people who haven't signed in to one yet."""
+    for user in User.objects.filter(type__in=PEOPLE).exclude(attributes__has_key=ID):
+        user.attributes[ID] = str(uuid.uuid4())
+        user.save(update_fields=["attributes"])
+        say(f"user {user.username}: given an ID, {user.attributes[ID]}")
+
+
 def reserved_names():
     """Names held for accounts that don't exist yet: nobody else may have them."""
     owned = {p.uuid for p in people_rows().values()}
@@ -578,6 +589,7 @@ def run():
         for user in User.objects.filter(attributes__has_key=MARKER).exclude(uuid__in=owned):
             unmark(user)
             say(f"user {user.username}: marked as managed by config but isn't, marker removed")
+        give_ids()
         reserved_names()
         notes(rights())
 

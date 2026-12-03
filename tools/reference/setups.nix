@@ -70,6 +70,10 @@ in
       self.nixosModules.default
       common
     ];
+    services.firn.appAccess.wiki = {
+      groups = [ "family" ];
+      adapter.command = [ "/run/current-system/sw/bin/true" ];
+    };
     services.firn.authentik = {
       groups.family = { };
       users.alice = {
@@ -100,9 +104,6 @@ in
       };
       enrollment.enable = true;
     };
-    services.firn.accounts.wiki = {
-      accessGroup = "family";
-      adapter.command = [ "/run/current-system/sw/bin/true" ];
-    };
+
   };
 }

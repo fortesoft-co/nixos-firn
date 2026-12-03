@@ -1,26 +1,29 @@
-# services.firn.accounts against two made-up apps, so no real app is
-# needed: "notes" keeps accounts in SQLite and uses the built-in SQL
-# adapter (found by directory ID, every op); "media" has a command adapter
-# that finds people by username and can only revoke sessions. A third,
-# "drafts", is notes' twin left in the default dry run.
+# services.firn.appAccess against made-up apps, with the members files
+# written by the test, so neither a real app nor Authentik is needed:
+# "notes" keeps accounts in SQLite and uses the built-in SQL adapter (found
+# by ID, every op); "media" has a command adapter that finds people by
+# username and can only revoke sessions. "drafts" is notes' twin left in
+# the default dry run; "notespg" is notes on postgres.
 #
-# Covered: blocking people outside the group and lifting only our own
-# blocks; an admin's block stays; local accounts are never touched; linking
-# accounts known by an old ID, and refusing a link whose new ID is taken;
-# the per-run block limit; a missing members file or subject map changes
-# nothing; a failed step doesn't stop held names; dry run changes nothing;
-# the SQL adapter on sqlite3 and postgres.
+# Covered: blocking people outside the groups and lifting only our own
+# blocks; any one of several groups is enough; admins are allowed; an
+# admin's block stays; accounts made inside the app are never touched, and
+# reported once; which blocks are firn's carries over from
+# services.firn.accounts; the per-run block limit; a missing members file
+# changes nothing; a failed step doesn't stop held names; dry run changes
+# nothing; the SQL adapter on sqlite3 and postgres.
+# With Authentik writing the lists: tests/app-access-authentik.nix.
 { pkgs, self }:
 let
   schema = pkgs.writeText "notes.sql" ''
     CREATE TABLE accounts (id INTEGER PRIMARY KEY, name TEXT, sso_id TEXT,
                            disabled INTEGER DEFAULT 0, sessions INTEGER DEFAULT 1);
-    CREATE TABLE links (account_id INTEGER, sso_id TEXT);
     CREATE TABLE orgs (name TEXT);
     INSERT INTO accounts (id, name, sso_id) VALUES
-      (1, 'alice', 'id-alice'), (2, 'bob', 'old-bob'), (3, 'carol', 'id-carol'),
-      (4, 'admin', NULL);
-    INSERT INTO accounts (id, name, sso_id, disabled) VALUES (5, 'dave', 'id-dave', 1);
+      (1, 'alice', 'id-alice'), (2, 'bob', 'id-bob'), (3, 'carol', 'id-carol'),
+      (4, 'admin', NULL), (7, 'boss', 'id-boss');
+    INSERT INTO accounts (id, name, sso_id, disabled) VALUES
+      (5, 'dave', 'id-dave', 1), (6, 'erin', 'id-erin', 1);
     INSERT INTO orgs VALUES ('acme');
   '';
 
@@ -28,16 +31,11 @@ let
     identity = "subject";
     inherit database;
     queries = {
-      list = ''
-        SELECT a.id, a.name, s.sub, a.disabled FROM accounts a LEFT JOIN (
-          SELECT id AS aid, sso_id AS sub FROM accounts WHERE sso_id IS NOT NULL
-          UNION SELECT account_id, sso_id FROM links) s ON s.aid = a.id
-      '';
+      list = "SELECT id, name, sso_id, disabled FROM accounts";
       names = "SELECT name FROM accounts UNION SELECT name FROM orgs";
       block = "UPDATE accounts SET disabled = 1 WHERE id = :id";
       unblock = "UPDATE accounts SET disabled = 0 WHERE id = :id";
       revoke = "UPDATE accounts SET sessions = 0 WHERE id = :id";
-      link = "INSERT INTO links VALUES (:id, :subject)";
     };
   };
 
@@ -97,14 +95,23 @@ let
       }
     ]
   );
+
+  common = {
+    groups = [
+      "users"
+      "editors"
+    ];
+    membersDir = "/run/test/members";
+    after = [ "test-setup.service" ];
+  };
 in
 pkgs.testers.runNixOSTest {
-  name = "firn-accounts";
+  name = "firn-app-access";
 
   nodes.machine =
     { config, pkgs, ... }:
     {
-      imports = [ self.nixosModules.accounts ];
+      imports = [ self.nixosModules.appAccess ];
 
       environment.systemPackages = [
         pkgs.sqlite
@@ -140,26 +147,28 @@ pkgs.testers.runNixOSTest {
           config.services.postgresql.package
         ];
         script = ''
-          install -d -m 0755 /run/test /run/held-names
-          printf 'id-alice alice\nid-bob bob\nid-dave dave\n' > /run/test/users
-          printf 'old-bob id-bob\n' > /run/test/subject-map
+          install -d -m 0755 /run/test/members /run/held-names
+          printf 'id-alice alice\nid-dave dave\nid-erin erin\n' > /run/test/members/users
+          printf 'id-bob bob\n' > /run/test/members/editors
+          printf 'id-boss boss\n' > /run/test/admins
           install -d -o notes -g notes /var/lib/notes /var/lib/drafts
           for db in notes drafts; do
             rm -f /var/lib/$db/$db.db
             sqlite3 /var/lib/$db/$db.db < ${schema}
             chown notes:notes /var/lib/$db/$db.db
           done
-          runuser -u notes -- psql -q -v ON_ERROR_STOP=1 notes -c 'DROP TABLE IF EXISTS accounts, links, orgs' -f ${schema}
+          runuser -u notes -- psql -q -v ON_ERROR_STOP=1 notes -c 'DROP TABLE IF EXISTS accounts, orgs' -f ${schema}
           install -d /var/lib/media
           install -m 0644 ${mediaUsers} /var/lib/media/users.json
+          # Left by services.firn.accounts: erin's block is firn's.
+          install -d -m 0700 /var/lib/firn-accounts/notes
+          echo '{"blocked": ["6"]}' > /var/lib/firn-accounts/notes/state.json
         '';
       };
 
-      services.firn.accounts = {
-        notes = {
-          accessGroup = "users";
-          membersFile = "/run/test/users";
-          subjectMap = "/run/test/subject-map";
+      services.firn.appAccess = {
+        notes = common // {
+          adminsFile = "/run/test/admins";
           heldNamesFile = "/run/held-names/notes";
           adapter.sql = notesSql {
             type = "sqlite3";
@@ -170,14 +179,10 @@ pkgs.testers.runNixOSTest {
             Group = "notes";
             ReadWritePaths = [ "/var/lib/notes" ];
           };
-          after = [ "test-setup.service" ];
           maxBlocksPerRun = 2;
           dryRun = false;
         };
-        drafts = {
-          accessGroup = "users";
-          membersFile = "/run/test/users";
-          subjectMap = "/run/test/subject-map";
+        drafts = common // {
           heldNamesFile = null;
           adapter.sql = notesSql {
             type = "sqlite3";
@@ -188,14 +193,11 @@ pkgs.testers.runNixOSTest {
             Group = "notes";
             ReadWritePaths = [ "/var/lib/drafts" ];
           };
-          after = [ "test-setup.service" ];
         };
         # The same app on postgres: peer authentication over the socket, as
         # the unit's own user.
-        notespg = {
-          accessGroup = "users";
-          membersFile = "/run/test/users";
-          subjectMap = "/run/test/subject-map";
+        notespg = common // {
+          adminsFile = "/run/test/admins";
           heldNamesFile = "/run/held-names/notespg";
           adapter.sql = notesSql {
             type = "postgres";
@@ -212,9 +214,7 @@ pkgs.testers.runNixOSTest {
           ];
           dryRun = false;
         };
-        media = {
-          accessGroup = "users";
-          membersFile = "/run/test/users";
+        media = common // {
           heldNamesFile = "/run/held-names/media";
           adapter.command = "${mediaAdapter}";
           # The adapter keeps its "database" as root's file.
@@ -223,7 +223,6 @@ pkgs.testers.runNixOSTest {
             Group = "root";
             ReadWritePaths = [ "/var/lib/media" ];
           };
-          after = [ "test-setup.service" ];
           dryRun = false;
         };
       };
@@ -250,28 +249,38 @@ pkgs.testers.runNixOSTest {
     def journal(unit):
         return machine.succeed(f"journalctl -u {unit} -o cat")
 
+    def state(app):
+        return json.loads(machine.succeed(f"cat /var/lib/firn-app-access/{app}/state.json"))
+
     machine.wait_for_unit("multi-user.target")
     for app in ("notes", "drafts", "notespg", "media"):
-        machine.wait_until_succeeds(f"journalctl -u firn-accounts-{app} -o cat | grep -E 'blocked|dry run|failed'", timeout=60)
+        machine.wait_until_succeeds(f"journalctl -u firn-app-access-{app} -o cat | grep -E 'blocked|dry run|failed'", timeout=60)
 
-    with subtest("people outside the group are blocked and their sessions revoked"):
+    with subtest("people outside the groups are blocked and their sessions revoked"):
         assert disabled("carol")
         assert notes("SELECT sessions FROM accounts WHERE name = 'carol'") == "0"
         assert not disabled("alice")
         assert notes("SELECT sessions FROM accounts WHERE name = 'alice'") == "1"
 
-    with subtest("local accounts and an admin's block are left alone"):
+    with subtest("any one of the groups is enough, and admins may"):
+        assert not disabled("bob")
+        assert not disabled("boss")
+
+    with subtest("accounts made inside the app and an admin's block are left alone"):
         assert not disabled("admin")
         assert disabled("dave")
-        state = json.loads(machine.succeed("cat /var/lib/firn-accounts/notes/state.json"))
-        assert state == {"blocked": ["3"]}, state
+        out = journal("firn-app-access-notes")
+        assert "accounts made inside the app, left alone: admin" in out, out
+        rerun("firn-app-access-notes")
+        assert journal("firn-app-access-notes").count("made inside the app") == 1
 
-    with subtest("an account known by an old ID is linked to the new one, not blocked"):
-        assert notes("SELECT sso_id FROM links WHERE account_id = 2") == "id-bob"
-        assert not disabled("bob")
+    with subtest("which blocks are firn's carries over from services.firn.accounts"):
+        assert "carried over which blocks are firn's" in journal("firn-app-access-notes")
+        assert not disabled("erin")
+        assert state("notes")["blocked"] == ["3"], state("notes")
 
     with subtest("held names: every account and organization"):
-        assert machine.succeed("cat /run/held-names/notes").split() == ["acme", "admin", "alice", "bob", "carol", "dave"]
+        assert machine.succeed("cat /run/held-names/notes").split() == ["acme", "admin", "alice", "bob", "boss", "carol", "dave", "erin"]
         machine.succeed("test $(stat -c %a /run/held-names/notes) = 644")
 
     with subtest("the same on postgres"):
@@ -279,17 +288,16 @@ pkgs.testers.runNixOSTest {
             return machine.succeed(f"runuser -u notes -- psql -At notes -c \"{sql}\"").strip()
         assert pg("SELECT disabled FROM accounts WHERE name = 'carol'") == "1"
         assert pg("SELECT sessions FROM accounts WHERE name = 'carol'") == "0"
-        assert pg("SELECT disabled FROM accounts WHERE name IN ('alice', 'admin', 'bob') ORDER BY name") == "0\n0\n0"
-        assert pg("SELECT sso_id FROM links WHERE account_id = 2") == "id-bob"
-        assert machine.succeed("cat /run/held-names/notespg").split() == ["acme", "admin", "alice", "bob", "carol", "dave"]
+        assert pg("SELECT disabled FROM accounts WHERE name IN ('alice', 'admin', 'bob', 'boss') ORDER BY name") == "0\n0\n0\n0"
+        assert machine.succeed("cat /run/held-names/notespg").split() == ["acme", "admin", "alice", "bob", "boss", "carol", "dave", "erin"]
 
     with subtest("dry run changes nothing"):
         assert not disabled("carol", "drafts")
-        assert notes("SELECT count(*) FROM links", "drafts") == "0"
-        out = journal("firn-accounts-drafts")
-        assert "carol: not in the group; would block (dry run)" in out, out
-        assert "bob: would link its new ID (dry run)" in out, out
-        machine.fail("test -e /var/lib/firn-accounts/drafts/state.json")
+        out = journal("firn-app-access-drafts")
+        assert "carol: no longer allowed; would block (dry run)" in out, out
+        # Without adminsFile, an admin needs a group like anyone.
+        assert "boss: no longer allowed; would block (dry run)" in out, out
+        assert "blocked" not in state("drafts"), state("drafts")
 
     with subtest("an app that can't block: sessions revoked once, matched by name"):
         m = media()
@@ -298,57 +306,40 @@ pkgs.testers.runNixOSTest {
         assert m["guest"]["sessions"] == 1, m
         machine.succeed("cat /run/held-names/media | grep -qx guest")
         machine.succeed("python3 -c 'import json; p=\"/var/lib/media/users.json\"; u=json.load(open(p)); u[1][\"sessions\"]=5; json.dump(u, open(p,\"w\"))'")
-        assert rerun("firn-accounts-media") == 0
+        assert rerun("firn-app-access-media") == 0
         assert media()["carol"]["sessions"] == 5, "revoked again"
 
-    with subtest("back in the group: our block is lifted, the admin's stays"):
-        machine.succeed("printf 'id-alice alice\\nid-bob bob\\nid-carol carol\\nid-dave dave\\n' > /run/test/users")
+    with subtest("back in a group: our block is lifted, the admin's stays"):
+        machine.succeed("printf 'id-alice alice\\nid-carol carol\\nid-dave dave\\nid-erin erin\\n' > /run/test/members/users")
         machine.wait_until_succeeds("sqlite3 /var/lib/notes/notes.db \"SELECT disabled FROM accounts WHERE name = 'carol'\" | grep -qx 0", timeout=60)
         assert disabled("dave")
 
-    with subtest("a link whose new ID is taken is refused and the run fails"):
-        machine.succeed("printf 'id-alice alice\\nid-bob bob\\nid-carol carol\\nid-dave dave\\nold-eve eve\\n' > /run/test/users")
-        notes("INSERT INTO accounts (id, name, sso_id) VALUES (6, 'eve', 'old-eve')")
-        machine.succeed("printf 'old-bob id-bob\\nold-eve id-alice\\n' > /run/test/subject-map")
-        machine.wait_until_succeeds("journalctl -u firn-accounts-notes -o cat | grep -q 'eve: its new ID already belongs to alice'", timeout=60)
-        assert notes("SELECT count(*) FROM links WHERE account_id = 6") == "0"
-        assert rerun("firn-accounts-notes") != 0
-        machine.succeed("printf 'old-bob id-bob\\n' > /run/test/subject-map")
-
     with subtest("more blocks than the limit: none applied, held names still published"):
         notes("INSERT INTO orgs VALUES ('newco')")
-        machine.succeed("printf 'id-dave dave\\n' > /run/test/users")
-        machine.wait_until_succeeds("journalctl -u firn-accounts-notes -o cat | grep -q 'more than the limit of 2 per run; blocking none'", timeout=60)
-        assert rerun("firn-accounts-notes") != 0
-        for name in ("alice", "bob", "carol", "eve"):
+        machine.succeed("printf 'id-dave dave\\n' > /run/test/members/users")
+        machine.wait_until_succeeds("journalctl -u firn-app-access-notes -o cat | grep -q 'more than the limit of 2 per run; blocking none'", timeout=60)
+        assert rerun("firn-app-access-notes") != 0
+        for name in ("alice", "carol", "erin"):
             assert not disabled(name), name
         machine.succeed("grep -qx newco /run/held-names/notes")
 
-    with subtest("a configured subject map that isn't there: nobody is checked"):
-        machine.succeed("mv /run/test/subject-map /run/test/subject-map.bak")
-        assert rerun("firn-accounts-notes") == 0
-        assert "subject-map: not there yet; checking nobody until it is" in journal("firn-accounts-notes")
-        for name in ("alice", "bob", "carol", "eve"):
-            assert not disabled(name), name
-        machine.succeed("mv /run/test/subject-map.bak /run/test/subject-map")
-
-    with subtest("no members file: nothing changes"):
-        machine.succeed("rm /run/test/users")
-        assert rerun("firn-accounts-notes") == 0
-        assert "not there yet; nothing to compare with" in journal("firn-accounts-notes")
-        for name in ("alice", "bob", "carol", "eve"):
+    with subtest("a members file that isn't there: nothing changes"):
+        machine.succeed("rm /run/test/members/users")
+        assert rerun("firn-app-access-notes") == 0
+        assert "/run/test/members/users: not there yet; nothing to compare with" in journal("firn-app-access-notes")
+        for name in ("alice", "bob", "carol", "erin"):
             assert not disabled(name), name
 
     with subtest("a failed list changes nothing, names are still published"):
-        machine.succeed("printf 'id-alice alice\\nid-bob bob\\n' > /run/test/users")
-        rerun("firn-accounts-media")
+        machine.succeed("printf 'id-alice alice\\nid-bob bob\\n' > /run/test/members/users")
+        rerun("firn-app-access-media")
         before = media()
         for u in before.values():
             u["sessions"] = 7
         machine.succeed(f"echo '{json.dumps(list(before.values()))}' > /var/lib/media/users.json")
         machine.succeed("touch /run/test/media-fail-list")
         machine.succeed("python3 -c 'import json; p=\"/var/lib/media/users.json\"; u=json.load(open(p)); u.append({\"id\":\"m4\",\"name\":\"zed\",\"linked\":False,\"sessions\":1}); json.dump(u, open(p,\"w\"))'")
-        assert rerun("firn-accounts-media") != 0
+        assert rerun("firn-app-access-media") != 0
         after = media()
         assert all(after[n]["sessions"] == 7 for n in before), after
         machine.succeed("grep -qx zed /run/held-names/media")

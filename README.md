@@ -93,7 +93,7 @@ or a file you put there yourself.
 | [`web`](docs/web.md) | `services.firn.web` | nginx vhost registry, ACME DNS-01 certificates, public sites through the tunnel, real client IPs, firewall | Admin UIs and forward-auth gates register themselves here |
 | [`directory`](docs/directory.md) | `services.firn.directory` | lldap with declarative users and groups, and an enrollment endpoint for new accounts | Admin UI on `ldap.<zone>`; Authentik's bind account is created for you |
 | [`authentik`](docs/authentik.md) | `services.firn.authentik` | Authentik server, worker and outposts; OIDC clients, forward-auth apps, MFA, invitations, public login | Syncs from the directory, registers its vhosts, adds tunnel ingress |
-| [`accounts`](docs/accounts.md) | `services.firn.accounts` | App-side accounts that follow the directory: blocks people who left a group, links old IDs, keeps held names | One unit per app; the app is reached through a small adapter |
+| [`appAccess`](docs/app-access.md) | `services.firn.appAccess` | Apps' own accounts follow who may use them: blocks people outside the app's groups or disabled, keeps the names apps hold from newcomers | One unit per app; the app is reached through a small adapter |
 | [`alerts`](docs/alerts.md) | `services.firn.alerts` | A message when a unit fails and when it recovers, once per streak, through Apprise (ntfy, Matrix, email, …) or a command | Watches the stack's own units, or every service |
 | `default` | all of the above | plus [nixos-cloudflared](https://github.com/fortesoft-co/nixos-cloudflared) for the tunnel (off until you enable it) | |
 
@@ -109,7 +109,7 @@ or a file you put there yourself.
     nixosConfigurations.gateway = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        # Everything; or pick nixosModules.dns, .web, .directory, .authentik, .accounts, .alerts.
+        # Everything; or pick nixosModules.dns, .web, .directory, .authentik, .appAccess, .alerts.
         nixos-firn.nixosModules.default
         ./gateway.nix
       ];
@@ -203,8 +203,8 @@ on port 8080 that speaks OIDC:
 
 Apps without a login of their own go behind
 [forward auth](docs/authentik.md#apps-without-a-login), and
-[accounts](docs/accounts.md) keeps an app's own accounts in line with the
-directory. App-specific glue belongs in a small module next to the app, not
+[app access](docs/app-access.md) keeps an app's own accounts in line with
+who may use it. App-specific glue belongs in a small module next to the app, not
 in nixos-firn.
 
 ## Documentation
@@ -220,7 +220,7 @@ in nixos-firn.
   group files, enrollment and held names.
 - **[authentik](docs/authentik.md)**: OIDC clients, forward auth, the
   directory sync, user IDs, invitations, MFA, going public.
-- **[accounts](docs/accounts.md)**: blocking, linking and held names in the
+- **[app access](docs/app-access.md)**: blocking and held names in the
   apps themselves; the SQL adapter and writing your own.
 - **[alerts](docs/alerts.md)**: hearing about failures, once, through
   any service Apprise speaks.
@@ -241,8 +241,9 @@ nix flake check
 | Check | What it proves |
 |---|---|
 | `directory` | Users, groups and initial passwords are provisioned; group members are published by directory ID; secrets are readable only by the unit that needs them; a password the user changed survives re-provisioning; provisioning is idempotent |
-| `accounts` | People outside the group are blocked and their sessions revoked, and lifted when back, while an admin's block and local accounts are left alone; an account known by an old ID is linked, a link whose new ID is taken is refused; more blocks than the limit apply none; no members file or subject map changes nothing; a failed step still publishes held names; dry run changes nothing; an app that can't block is matched by name and has its sessions revoked once; the SQL adapter on sqlite3 and postgres |
-| `state` | Turning on `stateDir` for a running host copies lldap's and app accounts state once (DynamicUser's private folder included) and bind-mounts it back; every user keeps their ID; the originals stay; a later start copies nothing |
+| `app-access` | People outside the groups are blocked and their sessions revoked, and lifted when back, while an admin's block and accounts made in the app are left alone (and reported once); any one group is enough, and admins may; which blocks are firn's carries over from `services.firn.accounts`; more blocks than the limit apply none; a missing members file changes nothing; a failed step still publishes held names; dry run changes nothing; an app that can't block is matched by name and has its sessions revoked once; the SQL adapter on sqlite3 and postgres |
+| `app-access-authentik` | The lists come from Authentik: a group's members, a group inside it, the admins, and not the disabled; changes made in Authentik reach the app's accounts; apps get the declared ID; someone made in Authentik's UI gets an ID at sign-in to an app, and apps get that one, or from `firn-users` before; names the app holds are refused when joining |
+| `state` | Turning on `stateDir` for a running host copies lldap's and app access state (`services.firn.accounts`' too) once (DynamicUser's private folder included) and bind-mounts it back; every user keeps their ID; the originals stay; a later start copies nothing |
 | `authentik-directory` | Authentik's bind account gets its managed password; a client limited to a directory group is there after the first boot, once the sync has brought the group; users and group memberships sync from lldap into Authentik; a password set in Authentik is written back to lldap; deleting a directory user through nginx is refused with a reason while local users can be deleted, and the reset command rebuilds one with the same ID; directory users carry the directory's ID, OIDC clients send it, local users keep Authentik's, the subject map pairs old and new IDs, and the ID survives the user being re-created; a user deleted in lldap is removed from Authentik, a superuser is not; more removals than the limit apply none; no secret on a command line |
 | `authentik-oidc` | OIDC clients get the declared IDs, redirect URIs, grants, group bindings and secrets; discovery is served; no secret in the store or the process table |
 | `authentik-enrollment` | An invitation creates the account in the directory with its groups, and it syncs and logs in, even when a sync was already running; the form reports a taken username or short password without writing anything; a used invitation is refused; logins outside the access group wait for approval; an invitation can't grant other groups; a name an app still holds is taken; the enrollment socket is closed to other users; no password on a command line or in the journal |

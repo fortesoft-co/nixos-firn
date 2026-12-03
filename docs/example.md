@@ -204,8 +204,8 @@ in
 
   # Authentik's group gate only guards sign-in; this closes the wiki's
   # own ways in (API tokens, sessions) for people who left wiki-users.
-  services.firn.accounts.wiki = {
-    accessGroup = "wiki-users";
+  services.firn.appAccess.wiki = {
+    groups = [ "wiki-users" ];
     adapter.sql = {
       identity = "subject";
       database = { type = "sqlite3"; path = "/var/lib/wiki/wiki.db"; };
@@ -265,9 +265,9 @@ Check, in order:
    launcher with Wiki and Dashboard.
 5. **The wiki**: signing in through Authentik works; bob, outside
    `wiki-users`, is refused by Authentik.
-6. **Accounts**: `journalctl -u firn-accounts-wiki` shows what it would
+6. **App access**: `journalctl -u firn-app-access-wiki` shows what it would
    block (dry run). If that's what you expect, set
-   `services.firn.accounts.wiki.dryRun = false` and deploy again.
+   `services.firn.appAccess.wiki.dryRun = false` and deploy again.
 
 Have alice and bob change their passwords in Authentik (*Settings →
 Change password*); it's written back to the directory, and config never
@@ -281,9 +281,9 @@ Send the link. They choose a username and password, land in `members` and
 `family`, and set up MFA at their first login.
 
 **Wiki access.** Add or remove them from `wiki-users` in the directory's
-admin UI. Within 10 minutes `firn-accounts-wiki` blocks the account of
-someone who left, or lifts its own block for someone who's back, and
-Authentik's gate follows at its next directory sync. Declared in config
+admin UI. Authentik's gate follows at its next directory sync, and within
+a couple of minutes of that `firn-app-access-wiki` blocks the account of
+someone who left, or lifts its own block for someone who's back. Declared in config
 instead, a change reaches Authentik on the deploy itself.
 
 **Someone leaves for good.** Delete them in the directory's admin UI.

@@ -1,8 +1,9 @@
 # services.firn.stateDir on a running host: lldap (nixpkgs' DynamicUser) and
-# app accounts state start in /var/lib; switching to a config with stateDir
+# app access state start in /var/lib; switching to a config with stateDir
 # copies them once into it and bind-mounts them back, and the directory
 # keeps every user's ID (an empty database would be provisioned afresh,
-# with new IDs). The originals stay; a later start copies nothing.
+# with new IDs). State left by services.firn.accounts comes along. The
+# originals stay; a later start copies nothing.
 { pkgs, self }:
 let
   adapter = pkgs.writeShellScript "demo-adapter" ''
@@ -22,7 +23,7 @@ pkgs.testers.runNixOSTest {
     {
       imports = [
         self.nixosModules.directory
-        self.nixosModules.accounts
+        self.nixosModules.appAccess
       ];
 
       environment.systemPackages = [ pkgs.openldap ];
@@ -48,7 +49,7 @@ pkgs.testers.runNixOSTest {
         adminPasswordFile = "/run/test-secrets/admin";
         users.alice.email = "alice@example.com";
       };
-      services.firn.accounts.demo.adapter.command = "${adapter}";
+      services.firn.appAccess.demo.adapter.command = "${adapter}";
 
       specialisation.persist.configuration =
         { config, lib, ... }:
@@ -64,7 +65,7 @@ pkgs.testers.runNixOSTest {
                 (state.relocate { inherit name source target; }).fileSystems;
             in
             mount "lldap" "/persist/firn/lldap" "/var/lib/lldap"
-            // mount "firn-accounts" "/persist/firn/accounts" "/var/lib/firn-accounts";
+            // mount "firn-app-access" "/persist/firn/app-access" "/var/lib/firn-app-access";
         };
     };
 
@@ -82,12 +83,12 @@ pkgs.testers.runNixOSTest {
     before = alice_id()
     assert before, "alice has no ID"
     machine.succeed("test -L /var/lib/lldap && test -f /var/lib/private/lldap/users.db")
-    # State an app kept under DynamicUser, as before the static user.
+    # State an app kept under services.firn.accounts, with DynamicUser.
     machine.succeed(
-        "install -d -m 0700 /var/lib/private/firn-accounts/olddyn"
+        "install -d -m 0700 /var/lib/private/firn-accounts/olddyn /var/lib/firn-accounts"
         " && echo '{\"blocked\": [\"7\"]}' > /var/lib/private/firn-accounts/olddyn/state.json"
         " && ln -s ../private/firn-accounts/olddyn /var/lib/firn-accounts/olddyn"
-        " && echo kept > /var/lib/firn-accounts/demo/marker"
+        " && echo kept > /var/lib/firn-app-access/demo/marker"
     )
 
     with subtest("switching to stateDir copies the state once and mounts it back"):
@@ -95,12 +96,12 @@ pkgs.testers.runNixOSTest {
         machine.wait_for_unit("lldap.service")
         machine.wait_for_unit("firn-directory-provision.service")
         machine.succeed("findmnt -no SOURCE /var/lib/lldap | grep -q /persist/firn/lldap")
-        machine.succeed("findmnt -no SOURCE /var/lib/firn-accounts | grep -q /persist/firn/accounts")
+        machine.succeed("findmnt -no SOURCE /var/lib/firn-app-access | grep -q /persist/firn/app-access")
         machine.succeed("test -f /persist/firn/lldap/users.db")
         assert machine.succeed("stat -c %U /persist/firn/lldap/users.db").strip() == "lldap"
-        assert machine.succeed("cat /persist/firn/accounts/demo/marker").strip() == "kept"
-        machine.succeed("grep -q '\"7\"' /persist/firn/accounts/olddyn/state.json")
-        machine.fail("find /persist/firn/accounts -maxdepth 1 -type l | grep .")
+        assert machine.succeed("cat /persist/firn/app-access/demo/marker").strip() == "kept"
+        machine.succeed("grep -q '\"7\"' /persist/firn/app-access/olddyn/state.json")
+        machine.fail("find /persist/firn/app-access -maxdepth 1 -type l | grep .")
         machine.fail("test -e /persist/firn/lldap.partial")
 
     with subtest("the directory keeps every user's ID"):
@@ -111,17 +112,18 @@ pkgs.testers.runNixOSTest {
         machine.succeed("test -f /var/lib/private/firn-accounts/olddyn/state.json")
 
     with subtest("a later start copies nothing and changes nothing"):
-        machine.succeed("echo changed > /persist/firn/accounts/demo/marker")
+        machine.succeed("echo changed > /persist/firn/app-access/demo/marker")
         machine.succeed("systemctl stop lldap.service && systemctl restart lldap-state-dir.service var-lib-lldap.mount")
-        machine.succeed("systemctl stop firn-accounts-demo.service && systemctl restart firn-accounts-state-dir.service 'var-lib-firn\\x2daccounts.mount'")
-        machine.succeed("systemctl start lldap.service firn-accounts-demo.service")
-        out = machine.succeed("journalctl -u lldap-state-dir -u firn-accounts-state-dir -o cat")
+        machine.succeed("systemctl stop firn-app-access-demo.service && systemctl restart firn-app-access-state-dir.service 'var-lib-firn\\x2dapp\\x2daccess.mount'")
+        machine.succeed("systemctl start lldap.service firn-app-access-demo.service")
+        out = machine.succeed("journalctl -u lldap-state-dir -u firn-app-access-state-dir -o cat")
         assert out.count("copying /var/lib/private/lldap") == 1, out
-        assert machine.succeed("cat /persist/firn/accounts/demo/marker").strip() == "changed"
+        assert out.count("copying /var/lib/private/firn-accounts") == 1, out
+        assert machine.succeed("cat /persist/firn/app-access/demo/marker").strip() == "changed"
         assert alice_id() == before
 
     with subtest("the app's unit runs on the relocated state"):
-        machine.succeed("systemctl start firn-accounts-demo.service")
+        machine.succeed("systemctl start firn-app-access-demo.service")
         machine.succeed("grep -qx demo-name /run/firn-directory/held-names/demo")
   '';
 }

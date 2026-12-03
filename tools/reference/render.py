@@ -13,8 +13,15 @@ data = json.load(open(sys.argv[1]))
 out = sys.argv[2]
 
 # The page an option belongs on: its module's, or state/tunnel for the two
-# options every module shares.
-SPECIAL = {"stateDir": "state", "tunnelConfig": "tunnel"}
+# options every module shares, and app-access for appAccess (its folder's
+# name).
+SPECIAL = {"stateDir": "state", "tunnelConfig": "tunnel", "appAccess": "app-access"}
+# The options a page covers.
+PREFIX = {
+    "state": "services.firn",
+    "tunnel": "services.firn.tunnelConfig",
+    "app-access": "services.firn.appAccess",
+}
 # Where a module's files live, for pages named differently.
 MODULE_DIR = {"state": "lib", "tunnel": "modules/tunnel"}
 
@@ -46,9 +53,7 @@ def file_link(path):
 
 
 def short(name, page):
-    prefix = {"state": "services.firn.", "tunnel": "services.firn.tunnelConfig."}.get(
-        page, "services.firn.%s." % page
-    )
+    prefix = PREFIX.get(page, "services.firn." + page) + "."
     return name[len(prefix) :] if name.startswith(prefix) else name
 
 
@@ -90,9 +95,7 @@ for kind in ("units", "commands"):
 UNIT_SUFFIX = {"services": "service", "timers": "timer", "sockets": "socket", "paths": "path"}
 
 for page, sections in sorted(pages.items()):
-    prefix = {"state": "services.firn", "tunnel": "services.firn.tunnelConfig"}.get(
-        page, "services.firn." + page
-    )
+    prefix = PREFIX.get(page, "services.firn." + page)
     w = [
         "# %s: options reference" % page,
         "",

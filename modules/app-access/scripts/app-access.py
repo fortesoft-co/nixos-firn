@@ -1,30 +1,32 @@
-"""Keep one app's accounts in line with the directory.
+"""Keep one app's accounts in line with who may use it.
 
-Run by firn-accounts-<app>.service, as the app's unit user:
+Run by firn-app-access-<app>.service, as the app's unit user:
   argv[1]   JSON config (non-secret): see default.nix
+
+Who may use the app: anyone in one of its groups (the files
+<membersDir>/<group>), and Authentik admins when adminsFile is set. Each file
+has one line per person, "<ID> <username>"; people who are disabled are left
+out of them, so they count as outside.
 
 The app is reached only through its adapter, a command answering
 `<adapter> <op> [args...]` with one JSON object on stdout (logs on stderr,
 exit 0 = done, including "already so"). Ops: describe, list, names, and
-optionally block, unblock, revoke, link. This script holds the policy; the
+optionally block, unblock, revoke. This script holds the policy; the
 adapter only does what it's told.
 
 A run, in order:
-  1. link: an account known by an old ID (subject map) gets its new one
-     too, unless another account already has it (conflict: skipped,
-     reported, the run fails) or several accounts share the old one.
-  2. block / lift: an account none of whose subjects is in the members file
-     is blocked (and its sessions revoked); one blocked by this script whose
-     owner is back is unblocked. Blocks an admin set are left alone, and
-     accounts without subjects (local, service, bot) are never touched.
-  3. names: every name the app holds is written for enrollment to refuse.
+  1. block / lift: an account none of whose subjects is someone allowed is
+     blocked (and its sessions revoked); one blocked by this script whose
+     owner is allowed again is unblocked. Blocks an admin set are left
+     alone. Accounts without subjects (made inside the app: local, service,
+     bot) are never touched, only reported when that list changes.
+  2. names: every name the app holds is written, for joining to refuse.
 
-Guards: no members file, or a subject map that is configured but not
-there yet, means nothing to compare with, so step 1 and 2 change nothing.
-More blocks than maxBlocksPerRun applies none of them. A failed step
-doesn't stop the later ones; the run exits non-zero at the end. dryRun
-logs what steps 1 and 2 would do and changes nothing in the app (names are
-still published: they only make sign-up refuse more).
+Guards: a members file that isn't there means nothing to compare with, so
+step 1 changes nothing. More blocks than maxBlocksPerRun applies none of
+them. A failed step doesn't stop the later ones; the run exits non-zero at
+the end. dryRun logs what step 1 would do and changes nothing in the app
+(names are still published: they only make joining refuse more).
 """
 
 import json
@@ -33,7 +35,7 @@ import subprocess
 import sys
 
 PROTOCOL = 1
-OPTIONAL_OPS = {"block", "unblock", "revoke", "link"}
+OPTIONAL_OPS = {"block", "unblock", "revoke"}
 
 sys.stdout.reconfigure(line_buffering=True)
 
@@ -65,9 +67,11 @@ def call(op, *args):
     return out
 
 
-def read_lines(path):
+def read_people(path):
+    """(ID, username) per line; the username is the rest of the line."""
     with open(path) as f:
-        return [line.split() for line in f if line.strip()]
+        rows = [line.split(None, 1) for line in f if line.strip()]
+    return [(r[0], r[1].strip() if len(r) > 1 else "") for r in rows]
 
 
 def describe():
@@ -105,84 +109,49 @@ def list_accounts():
 def load_state():
     try:
         with open(cfg["stateFile"]) as f:
-            return set(json.load(f).get("blocked", []))
+            return json.load(f)
     except FileNotFoundError:
-        return set()
+        return {}
 
 
-def save_state(ours):
+def save_state(state):
     tmp = cfg["stateFile"] + ".tmp"
     with open(tmp, "w") as f:
-        json.dump({"blocked": sorted(ours)}, f)
+        json.dump(state, f)
     os.replace(tmp, cfg["stateFile"])
 
 
-def link(accounts, renamed):
-    """Give accounts known by an old ID their new one. Returns conflicts."""
-    owners = {}
-    for aid, a in accounts.items():
-        for s in a["subjects"]:
-            owners.setdefault(s, set()).add(aid)
-    conflicts = 0
-    for old, new in sorted(renamed.items()):
-        olds = owners.get(old, set())
-        if len(olds) > 1:
-            log("old ID shared by %s; not linked"
-                % ", ".join(sorted(accounts[a]["name"] for a in olds)))
-            continue
-        if not olds:
-            continue
-        aid = next(iter(olds))
-        others = owners.get(new, set()) - {aid}
-        if others:
-            log("%s: its new ID already belongs to %s; left alone (if %s should have it, "
-                "remove the other account's claim first)"
-                % (accounts[aid]["name"], ", ".join(sorted(accounts[o]["name"] for o in others)),
-                   accounts[aid]["name"]))
-            conflicts += 1
-            continue
-        if new in accounts[aid]["subjects"]:
-            continue
-        if dry:
-            log("%s: would link its new ID (dry run)" % accounts[aid]["name"])
-            continue
+def allowed_people():
+    """Everyone who may use the app, or None while a list isn't there."""
+    files = [os.path.join(cfg["membersDir"], g) for g in cfg["groups"]]
+    if cfg["adminsFile"] is not None:
+        files.append(cfg["adminsFile"])
+    rows = []
+    for path in files:
         try:
-            call("link", aid, new)
-        except AdapterError as e:
-            failures.append("link %s: %s" % (accounts[aid]["name"], e))
-            continue
-        accounts[aid]["subjects"].add(new)
-        owners.setdefault(new, set()).add(aid)
-        log("%s: linked to its new ID" % accounts[aid]["name"])
-    return conflicts
+            rows += read_people(path)
+        except FileNotFoundError:
+            log("%s: not there yet; nothing to compare with" % path)
+            return None
+    return rows
 
 
-def lifecycle():
+def lifecycle(state):
     try:
         identity, ops = describe()
     except AdapterError as e:
         failures.append(str(e))
         return
 
-    if cfg["membersFile"] is None:
+    if not cfg["groups"]:
         return
-    try:
-        members_rows = read_lines(cfg["membersFile"])
-    except FileNotFoundError:
-        log("%s: not there yet; nothing to compare with" % cfg["membersFile"])
+    rows = allowed_people()
+    if rows is None:
         return
-    renamed = {}
-    if cfg["subjectMap"] is not None and identity == "subject":
-        try:
-            renamed = {r[0]: r[1] for r in read_lines(cfg["subjectMap"]) if len(r) == 2}
-        except FileNotFoundError:
-            log("%s: not there yet; checking nobody until it is" % cfg["subjectMap"])
-            return
-
     if identity == "subject":
-        members = {r[0] for r in members_rows}
+        allowed = {i for i, _ in rows}
     else:
-        members = {r[1].lower() for r in members_rows if len(r) >= 2}
+        allowed = {n.lower() for _, n in rows if n}
 
     try:
         accounts = list_accounts()
@@ -190,12 +159,15 @@ def lifecycle():
         failures.append(str(e))
         return
 
-    if renamed and "link" in ops:
-        conflicts = link(accounts, renamed)
-        if conflicts:
-            failures.append("%d link conflict(s)" % conflicts)
+    # Made inside the app, not through sign-in: never blocked, reported
+    # when the list changes.
+    local = sorted(a["name"] for a in accounts.values() if not a["subjects"])
+    if local != state.get("local"):
+        if local:
+            log("accounts made inside the app, left alone: %s" % ", ".join(local))
+        state["local"] = local
 
-    ours = load_state()
+    ours = set(state.get("blocked", []))
     can_block = "block" in ops
     if not can_block:
         log("the app can't block accounts; relying on the identity provider"
@@ -206,10 +178,10 @@ def lifecycle():
         if not a["subjects"]:
             continue
         if identity == "subject":
-            known = a["subjects"] | {renamed[s] for s in a["subjects"] if s in renamed}
+            known = a["subjects"]
         else:
             known = {s.lower() for s in a["subjects"]}
-        inside = bool(known & members)
+        inside = bool(known & allowed)
         # Without a block op, "blocked" means "handled by us already".
         blocked = a["blocked"] if can_block else aid in ours
         if not inside and not blocked:
@@ -217,23 +189,23 @@ def lifecycle():
         elif inside and blocked and aid in ours:
             to_lift.append(aid)
         elif inside and not blocked:
-            # Back in the group, or lifted by hand: no longer ours to lift.
+            # Allowed again, or lifted by hand: no longer ours to lift.
             ours.discard(aid)
 
     names = lambda ids: ", ".join(accounts[a]["name"] for a in ids)
 
     if len(to_block) > cfg["maxBlocksPerRun"]:
         failures.append(
-            "%d accounts left the group, more than the limit of %d per run; blocking none: %s"
+            "%d accounts lost access, more than the limit of %d per run; blocking none: %s"
             % (len(to_block), cfg["maxBlocksPerRun"], names(to_block)))
         log(failures[-1])
         to_block = []
 
     if dry:
         for aid in to_block:
-            log("%s: not in the group; would block (dry run)" % accounts[aid]["name"])
+            log("%s: no longer allowed; would block (dry run)" % accounts[aid]["name"])
         for aid in to_lift:
-            log("%s: back in the group; would unblock (dry run)" % accounts[aid]["name"])
+            log("%s: allowed again; would unblock (dry run)" % accounts[aid]["name"])
         log("dry run: nothing changed")
         return
 
@@ -250,14 +222,14 @@ def lifecycle():
             continue
         ours.add(aid)
         blocked_n += 1
-        log("%s: not in the group; %s" % (n, "sign-in blocked" if can_block
-                                          else "sessions revoked" if "revoke" in ops
-                                          else "can't block it here"))
+        log("%s: no longer allowed; %s" % (n, "sign-in blocked" if can_block
+                                           else "sessions revoked" if "revoke" in ops
+                                           else "can't block it here"))
     for aid in to_lift:
         n = accounts[aid]["name"]
         if can_block:
             if "unblock" not in ops:
-                log("%s: back in the group, but the app can't unblock; lift it by hand" % n)
+                log("%s: allowed again, but the app can't unblock; lift it by hand" % n)
                 continue
             try:
                 call("unblock", aid)
@@ -266,10 +238,9 @@ def lifecycle():
                 continue
         ours.discard(aid)
         lifted_n += 1
-        log("%s: back in the group; sign-in allowed again" % n)
+        log("%s: allowed again; sign-in allowed" % n)
 
-    ours &= set(accounts)
-    save_state(ours)
+    state["blocked"] = sorted(ours & set(accounts))
     log("%d blocked, %d allowed again" % (blocked_n, lifted_n))
 
 
@@ -294,7 +265,12 @@ def publish_names():
     log("%d names held" % len(held))
 
 
-lifecycle()
+state = load_state()
+before = json.dumps(state, sort_keys=True)
+lifecycle(state)
+# A dry run keeps no record of blocks (it made none), only of what it reported.
+if json.dumps(state, sort_keys=True) != before:
+    save_state(state)
 publish_names()
 
 if failures:

@@ -324,6 +324,11 @@ pkgs.testers.runNixOSTest {
         app = get("/core/applications/notes/")
         assert [x["group_obj"]["name"] for x in get(f"/policies/bindings/?target={app['pk']}")["results"]] == ["readers"]
 
+      with subtest("people Authentik made itself get an ID too"):
+        # akadmin may come after firn-users' first run.
+        apply()
+        assert user("akadmin")["attributes"].get("upn"), user("akadmin")
+
       with subtest("a second run changes nothing"):
         out = apply()
         assert "user" not in out and "group" not in out, out
@@ -471,7 +476,9 @@ pkgs.testers.runNixOSTest {
         assert "eve has the ID" in out, out
         call("PATCH", f"/core/users/{user('eve')['pk']}/", {"attributes": {"nixos-firn-managed": True}})
         assert "marker removed" in apply()
-        assert user("eve")["attributes"] == {}
+        # Bob's ID taken back, and a new one of her own.
+        eve = user("eve")["attributes"]
+        assert list(eve) == ["upn"] and eve["upn"] != ids["bob"], eve
 
       with subtest("a taken address is reported, the rest still applies"):
         machine.succeed("""sudo -u postgres psql -At authentik -c "update authentik_core_user set email = 'ALICE@example.com' where username = 'eve'" """)
@@ -514,7 +521,9 @@ pkgs.testers.runNixOSTest {
         assert "user carol: not created: the username is carol" in out, out
         assert "user dave: not taken over" in out and "the groups are none" in out, out
         assert "nixos-firn-managed" not in user("carol")["attributes"]
-        assert "no permanent ID" in machine.execute("firn-users show carol")[1]
+        # She has an ID of her own by now, so she can be declared with it.
+        shown = machine.succeed("firn-users show carol")
+        assert f'id = "{user("carol")["attributes"]["upn"]}";' in shown and ids["carol"] not in shown, shown
         join("readers", "dave")
         out = apply(ok=False)
         assert "user dave: existed and matches, now declared" in out and "carol" in out, out

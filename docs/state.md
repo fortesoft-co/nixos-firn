@@ -12,7 +12,7 @@ Everything the stack has to remember then lives under one path:
 |---|---|---|
 | `lldap/` | the [directory](directory.md), every user's ID included | `/var/lib/lldap` |
 | `authentik/` | [Authentik](authentik.md)'s media and certificates | `/var/lib/authentik` |
-| `accounts/` | which blocks are [accounts](accounts.md)' own | `/var/lib/firn-accounts` |
+| `app-access/` | which blocks are [app access](app-access.md)' own | `/var/lib/firn-app-access` |
 
 Each is bind-mounted at the service's usual path, so nothing else in the
 config changes. A reinstalled host with the same config and that path
@@ -57,7 +57,7 @@ mv /srv/authentik /srv/firn/authentik   # same filesystem: a rename
 - The parent of `stateDir` is mounted by the host (in `fileSystems`); each
   folder's setup waits for it.
 - `lldap/` and `authentik/` are owned by their service's user, fixed on
-  every boot; in `accounts/`, each app's unit owns its own folder.
+  every boot; in `app-access/`, each app's unit owns its own folder.
 - Without a `stateDir` nothing changes: services use `/var/lib` as before.
 
 ## Backups

@@ -48,6 +48,7 @@ let
     inherit members;
   };
   heldSettings = {
+    inherit (jn) heldNamesDir;
     held = map toLower (attrNames cfg.users ++ cfg.reservedUsernames);
     heldEmails = map toLower (filter (e: e != null) (mapAttrsToList (_: u: u.email) cfg.users));
   };
@@ -281,6 +282,20 @@ in
       type = types.str;
       default = "Create your account";
       description = "Heading of the join flow.";
+    };
+
+    heldNamesDir = mkOption {
+      type = types.str;
+      default = "/run/firn-held-names";
+      readOnly = true;
+      description = ''
+        Directory where apps list the usernames they still have accounts
+        under, one file per app, one name per line (services.firn.appAccess
+        writes them; files starting with a dot are skipped). Someone joining
+        can't take those names, so a newcomer can't inherit someone's old
+        account in an app. A name is free once every app has let go of it:
+        delete the old account in the app.
+      '';
     };
 
     notMemberMessage = mkOption {

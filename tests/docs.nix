@@ -39,11 +39,16 @@ let
         page = "tunnel.md";
         written = lib.concatStringsSep "." rest;
       }
+    else if module == "appAccess" then
+      {
+        page = "app-access.md";
+        # appAccess.<name>.groups is written groups.
+        written = lib.concatStringsSep "." (lib.drop 1 rest);
+      }
     else
       {
         page = "${module}.md";
-        # accounts.<name>.accessGroup is written accessGroup.
-        written = lib.concatStringsSep "." (if module == "accounts" then lib.drop 1 rest else rest);
+        written = lib.concatStringsSep "." rest;
       };
 
   expected = pkgs.writeText "firn-options.json" (builtins.toJSON (map entry leaves));

@@ -61,9 +61,8 @@ elif action == "show":
     user = named()
     if not user.attributes.get("upn"):
         fail(
-            f"{name} has no permanent ID, which declared people need. Apps know them by an ID Authentik"
-            " made up; with a permanent one, apps that know people by ID see a new person. To give them"
-            f' one, set the attribute "upn" to a new UUID on them in Authentik, then run this again.'
+            f"{name} has no ID yet. They get one when they first sign in to an app, or from"
+            " firn-users within minutes (systemctl start firn-users); then run this again."
         )
     key = name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_'-]*", name) else nix(name)
     say(f"services.firn.authentik.users.{key} = {{")

@@ -284,7 +284,10 @@ in
             );
         };
       };
-      systemd.timers.firn-users = mkIf (hasDeclared || cfg.reservedUsernames != [ ]) {
+      # Also when apps read member lists: everyone listed needs an ID.
+      systemd.timers.firn-users = mkIf (
+        hasDeclared || cfg.reservedUsernames != [ ] || cfg.memberLists.groups != [ ]
+      ) {
         wantedBy = [ "timers.target" ];
         timerConfig = {
           OnBootSec = "5min";
