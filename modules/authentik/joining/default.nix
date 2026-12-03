@@ -1,5 +1,5 @@
 # Who can join, and who can sign in: invitations, the inviters, and the
-# members-only rule. For people in Authentik (not with directorySource).
+# members-only rule.
 {
   config,
   lib,
@@ -23,7 +23,7 @@ let
     ;
 
   jn = cfg.joining;
-  on = cfg.enable && !cfg.directorySource.enable;
+  on = cfg.enable;
   invite = jn.mode == "invite";
 
   members = "members";

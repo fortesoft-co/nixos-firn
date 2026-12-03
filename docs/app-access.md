@@ -177,17 +177,3 @@ module.
 Leave `groups` empty and the unit only publishes held names: enough for an
 app whose accounts you never want blocked, but whose names a newcomer
 shouldn't take.
-
-## Coming from `services.firn.accounts`
-
-The module was `services.firn.accounts` before. For each app:
-
-- `accessGroup = "x"` is now `groups = [ "x" ]`.
-- `membersFile` is now `membersDir`, a directory of group files; with
-  Authentik on the host it needs no setting.
-- `subjectMap` and the `link` op are gone: IDs no longer change, since
-  everyone's ID is kept in Authentik. Remove `queries.link` and `link`
-  from an adapter's `ops`.
-- Which blocks were firn's is carried over from
-  `/var/lib/firn-accounts/<name>` on the first run, so they're still
-  lifted when people are back. The unit is now `firn-app-access-<name>`.

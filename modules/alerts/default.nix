@@ -27,7 +27,6 @@ let
   ownPrefixes = [
     "firn-"
     "authentik"
-    "lldap"
     "acme-"
     "nginx"
     "dnsmasq"

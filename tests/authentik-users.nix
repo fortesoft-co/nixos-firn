@@ -9,7 +9,7 @@ let
   inherit (pkgs) lib;
   ids = {
     alice = "aaaaaaaa-0000-4000-8000-00000000000a";
-    # A version 3 UUID, as lldap makes them.
+    # A version 3 UUID: any version works.
     bob = "6a074758-8db6-3003-8ad5-fe6d1a3118a7";
     carol = "cccccccc-0000-4000-8000-00000000000c";
     dave = "dddddddd-0000-4000-8000-00000000000d";

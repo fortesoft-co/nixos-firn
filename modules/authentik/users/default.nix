@@ -17,13 +17,9 @@ let
     akRun
     ;
 
-  ds = cfg.directorySource;
-
   # People and groups: users.py applies them to Authentik, on every deploy
-  # and every few minutes. Always on (also with nothing declared, so that
-  # removing the last person disables them), except when the directory owns
-  # the people.
-  declaredPeople = !ds.enable;
+  # and every few minutes. Always on, also with nothing declared, so that
+  # removing the last person disables them.
 
   usersConfig = pkgs.writeText "firn-users.json" (
     builtins.toJSON {
@@ -200,10 +196,6 @@ in
       assertions =
         [
           {
-            assertion = !(ds.enable && hasDeclared);
-            message = "services.firn.authentik.users and .groups can't be used with directorySource.enable: declare people and groups in one place.";
-          }
-          {
             assertion = duplicates (userValues (u: u.id)) == [ ];
             message = "services.firn.authentik.users: the same id is declared twice: ${concatStringsSep ", " (duplicates (userValues (u: u.id)))}. Every person needs their own (make one with `uuidgen`).";
           }
@@ -259,7 +251,7 @@ in
           ]) cfg.users
         );
     }
-    (mkIf declaredPeople {
+    {
       environment.systemPackages = [ usersCommand ];
       systemd.services.firn-users = {
         description = "Apply the declared people and groups to Authentik";
@@ -294,6 +286,6 @@ in
           OnUnitInactiveSec = "5min";
         };
       };
-    })
+    }
   ]);
 }

@@ -5,8 +5,8 @@ the Authentik server does.
 
   argv[1]  manage.py   argv[2]  the query, exec'd in `manage.py shell`
 
-Anything but DELETE passes at once. A DELETE of something config or the
-directory owns is refused (403); the query says whether it does. When the
+Anything but DELETE passes at once. A DELETE of something config
+owns is refused (403); the query says whether it does. When the
 answer can't be had, the deletion is refused too (500).
 """
 

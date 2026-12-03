@@ -10,7 +10,6 @@
 with lib;
 let
   cfg = config.services.firn.authentik;
-  ds = cfg.directorySource;
   inherit (import ../../../lib/types.nix { inherit lib; }) secretPath;
   inherit (import ../lib.nix { inherit config lib options pkgs; })
     mkBlueprint
@@ -19,11 +18,9 @@ let
     policyBinding
     ;
 
-  # Apps get the person's ID (the attribute upn) as their user ID: the
-  # declared one, or the one firn gives everyone else. Authentik's own
-  # hashed ID otherwise (the directory's people when it has no ID for them).
-  upnSubject = !ds.enable || ds.idAttribute != null;
-
+  # Apps get the person's ID (the attribute upn) as their user ID
+  # (sub_mode user_upn): the declared one, or the one firn gives everyone
+  # else.
   # Someone made in Authentik's UI has no ID until firn-users gives one;
   # signing in to an app gives it right away, so the app never sees another.
   giveId =
@@ -85,7 +82,7 @@ let
       "    state: present"
       "    attrs: {}"
     ]
-    ++ optionals (!ds.enable) giveId
+    ++ giveId
     ++ flatten (
       mapAttrsToList (slug: c: [
         "  - model: authentik_providers_oauth2.oauth2provider"
@@ -99,8 +96,8 @@ let
         # Blueprint-made providers start with none allowed.
         "      grant_types: [authorization_code, refresh_token]"
         "      client_id: ${builtins.toJSON c.clientId}"
+        "      sub_mode: user_upn"
       ]
-      ++ optional upnSubject "      sub_mode: user_upn"
       ++ [
         "      authorization_flow: !KeyOf auth-flow"
         "      invalidation_flow: !KeyOf inv-flow"

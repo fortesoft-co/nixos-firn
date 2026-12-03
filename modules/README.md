@@ -3,7 +3,7 @@
 One folder per module. Inside it, one topic per file:
 
 - **A topic is named after its option**, where it has one: `oidc/` holds
-  `oidcClients`, `directory-source/` holds `directorySource`. A topic with
+  `oidcClients`, `member-lists/` holds `memberLists`. A topic with
   no options is named after what it does: `gate-groups/`, `delete-guard/`.
 - **Options sit next to the code that uses them**, in the same file.
 - **A topic that runs programs is a folder**: `default.nix`, and the programs
@@ -14,7 +14,7 @@ One folder per module. Inside it, one topic per file:
 - **Shared helpers** go in the module's `lib.nix`, which is not a module:
   topics import it.
 
-Modules written before these rules (alerts, directory) follow them
+Modules written before these rules (alerts) follow them
 when they're next reworked.
 
 Each option's description is published as is in `docs/reference/`, which

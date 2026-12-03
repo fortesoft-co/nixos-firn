@@ -19,19 +19,16 @@ let
     akServiceProperties
     ;
 
-  ds = cfg.directorySource;
-
   # The vhost with the interfaces: the public login, where there is one.
   loginDomain = if publicDomain != null then publicDomain else effectiveDomain;
 
-  # Delete guard: a DELETE of a user or group config owns (with the directory
-  # source on: of a user that came from the directory) is refused with a
+  # Delete guard: a DELETE of a user or group config owns is refused with a
   # message the admin UI shows. nginx asks firn-authentik-delete-check first;
   # other methods on the path pass at once. Not a security boundary: the API
   # port and `ak shell` on the host skip nginx. It catches the admin-UI click.
   deleteCheckSocket = "/run/firn-authentik/delete-check.sock";
 
-  deleteGuardLocations = optionalAttrs (ds.enable || hasDeclared) {
+  deleteGuardLocations = optionalAttrs hasDeclared {
     "~ ^/api/v3/core/(users/[0-9]+|groups/[0-9a-fA-F-]+)/$" = {
       proxyPass = "http://127.0.0.1:9000";
       recommendedProxySettings = true;
@@ -60,10 +57,7 @@ let
   };
 
   deleteRefusal =
-    if ds.enable then
-      "This user comes from the directory. Remove them there (lldap) and they leave Authentik too; to lock them out, deactivate them here; to rebuild their Authentik side, run firn-authentik-reset-user on the host."
-    else
-      "Declared in the NixOS configuration, so it cannot be deleted here. Remove it there first; to lock a person out, deactivate them here.";
+    "Declared in the NixOS configuration, so it cannot be deleted here. Remove it there first; to lock a person out, deactivate them here.";
 in
 {
   config = mkIf cfg.enable (mkMerge [
@@ -71,7 +65,7 @@ in
       services.firn.web.vhosts.${loginDomain}.extraLocations = deleteGuardLocations;
     }))
 
-    (mkIf ((ds.enable || hasDeclared) && hasLocalweb) {
+    (mkIf (hasDeclared && hasLocalweb) {
       systemd.sockets.firn-authentik-delete-check = {
         description = "Authentik user-deletion check for nginx";
         wantedBy = [ "sockets.target" ];
@@ -87,11 +81,8 @@ in
       systemd.services."firn-authentik-delete-check@" = {
         description = "Check an Authentik user deletion";
         after = [ "authentik.service" ];
-        environment = optionalAttrs ds.enable { SOURCE_SLUG = ds.slug; };
         serviceConfig = akServiceProperties // {
-          ExecStart = "${pkgs.python3}/bin/python3 -I ${./scripts/delete-check.py} ${managePy} ${
-            if ds.enable then ./scripts/delete-check-query.py else ./scripts/delete-check-declared.py
-          }";
+          ExecStart = "${pkgs.python3}/bin/python3 -I ${./scripts/delete-check.py} ${managePy} ${./scripts/delete-check-declared.py}";
           WorkingDirectory = "/var/lib/authentik";
           StandardInput = "socket";
           StandardOutput = "socket";

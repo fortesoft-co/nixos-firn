@@ -10,24 +10,15 @@ with lib;
 let
   cfg = config.services.firn.authentik;
   inherit (import ../lib.nix { inherit config lib options pkgs; })
-    hasDirectory
     akRun
     ;
 
-  ds = cfg.directorySource;
-
   # Declared groups that apps are limited to. The blueprints bind them by
   # name and fail whole when one is missing, and a group just declared only
-  # arrives with firn-users, or the next directory sync;
-  # authentik-gate-groups applies them again then, rather than at Authentik's
-  # hourly look. (Creating the groups ahead of the sync doesn't work: the
-  # LDAP source won't take over a group it didn't make.)
+  # arrives with firn-users; authentik-gate-groups applies them again then,
+  # rather than at Authentik's hourly look.
   gateGroups =
-    filter
-      (
-        g:
-        if ds.enable then hasDirectory && config.services.firn.directory.groups ? ${g} else cfg.groups ? ${g}
-      )
+    filter (g: cfg.groups ? ${g})
       (
         unique (
           concatMap (c: c.groups) (attrValues cfg.oidcClients)
@@ -35,7 +26,7 @@ let
         )
       );
 
-  groupsUnit = if ds.enable then "authentik-directory-source-setup.service" else "firn-users.service";
+  groupsUnit = "firn-users.service";
 
   gateBlueprints =
     optional (any (c: c.groups != [ ]) (attrValues cfg.oidcClients)) "firn-oidc-clients.yaml"

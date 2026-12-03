@@ -11,7 +11,6 @@ By the end:
 | Name | What | Reachable |
 |---|---|---|
 | `auth.example.com` | Authentik: login, user settings, app launcher | LAN and internet (admin UI LAN only) |
-| `ldap.lan.example.com` | the directory's admin UI | LAN |
 | `wiki.lan.example.com` | the wiki, OIDC sign-in | LAN |
 | `dashboard.lan.example.com` | the dashboard, behind forward auth | LAN |
 
@@ -35,11 +34,9 @@ By the end:
 |---|---|---|
 | `cloudflare-token` | the API token | Cloudflare's dashboard |
 | `cloudflare-account-id` | the account ID | Cloudflare's dashboard |
-| `lldap-admin` | directory admin password | `openssl rand -base64 24` |
 | `authentik-secret-key` | Authentik's signing key | `openssl rand -base64 60` |
 | `authentik-admin` | akadmin's password | `openssl rand -base64 24` |
 | `authentik-api-token` | akadmin's API token | `openssl rand -hex 32` |
-| `authentik-bind` | Authentik's directory account | `openssl rand -base64 24` |
 | `authentik-proxy-token` | forward-auth outpost token | `openssl rand -hex 32` |
 | `alice-initial`, `bob-initial` | first passwords | anything; they change it |
 | `wiki-oidc` | the wiki's client secret | `openssl rand -hex 32` |
@@ -112,32 +109,6 @@ in
 
   services.firn.web.enable = true;
 
-  # The people. Groups: who may use what.
-  services.firn.directory = {
-    enable = true;
-    baseDn = "dc=example,dc=com";
-    adminPasswordFile = secret "lldap-admin";
-    dashboard.tls = true;
-    groups = {
-      family = { };
-      wiki-users = { };
-    };
-    users = {
-      alice = {
-        email = "alice@example.com";
-        displayName = "Alice";
-        groups = [ "members" "family" "wiki-users" "lldap_admin" ];
-        initialPasswordFile = secret "alice-initial";
-      };
-      bob = {
-        email = "bob@example.com";
-        displayName = "Bob";
-        groups = [ "members" "family" ];
-        initialPasswordFile = secret "bob-initial";
-      };
-    };
-  };
-
   services.firn.authentik = {
     enable = true;
     secrets.AUTHENTIK_SECRET_KEY = secret "authentik-secret-key";
@@ -150,15 +121,33 @@ in
       tls = true;
       publicDomain = "auth.example.com";
     };
-    directorySource = {
-      enable = true;
-      bindPasswordFile = secret "authentik-bind";
-    };
     mfa.enforce = true;
-    enrollment = {
-      enable = true;                       # logins need `members`
-      grantableGroups = [ "family" "wiki-users" ];
+
+    # The people config owns. Groups: who may use what.
+    groups = {
+      admins.admin = true;                 # members are Authentik admins
+      family = { };
+      wiki-users = { };
     };
+    users = {
+      alice = {
+        id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11";   # uuidgen, once
+        email = "alice@example.com";
+        displayName = "Alice";
+        groups = [ "members" "admins" "family" "wiki-users" ];
+        initialPasswordFile = secret "alice-initial";
+      };
+      bob = {
+        id = "0d9e3c7a-52b8-4f61-8e2d-9a4b7c1e6f30";
+        email = "bob@example.com";
+        displayName = "Bob";
+        groups = [ "members" "family" ];
+        initialPasswordFile = secret "bob-initial";
+      };
+    };
+    # What an invitation may give.
+    joining.offeredGroups = [ "family" "wiki-users" ];
+
     outposts.proxy = {
       enable = true;
       tokenKeyFile = secret "authentik-proxy-token";
@@ -167,9 +156,9 @@ in
 }
 ```
 
-`members` isn't declared above: enrollment declares its access group
-itself. Alice is in `lldap_admin`, so she can manage people in the
-directory's admin UI with her own account.
+`members` isn't declared above: firn declares it, and only its members sign
+in. Alice is in `admins`, so she manages people in Authentik's admin
+interface with her own account, and akadmin stays the break-glass one.
 
 ## apps.nix: the apps
 
@@ -256,9 +245,9 @@ Check, in order:
 1. **Names**: `dig wiki.lan.example.com @192.168.1.10` answers
    `192.168.1.10`.
 2. **Certificates**: `systemctl list-units 'acme-*'` all succeeded;
-   `https://ldap.lan.example.com` opens without a warning.
-3. **The directory**: sign in to the admin UI as `admin`; alice and bob
-   are there, in their groups.
+   `https://auth.lan.example.com` opens without a warning.
+3. **The people**: `firn-users list` on the host shows alice and bob,
+   managed by config.
 4. **Authentik**: `https://auth.example.com` from the LAN and from your
    phone on mobile data. Sign in as alice with her initial password; she's
    asked to set up a passkey or authenticator app, then lands on the
@@ -270,38 +259,38 @@ Check, in order:
    `services.firn.appAccess.wiki.dryRun = false` and deploy again.
 
 Have alice and bob change their passwords in Authentik (*Settings →
-Change password*); it's written back to the directory, and config never
-resets it.
+Change password*); config never resets it.
 
 ## Day to day
 
 **Someone new.** In Authentik's admin UI, *Directory → Invitations →
-Create*, flow `firn-enrollment`, fixed data `{"groups": ["family"]}`.
-Send the link. They choose a username and password, land in `members` and
-`family`, and set up MFA at their first login.
+Create*, flow `join`, fixed data `{"groups": ["family"]}`. Send the link.
+They choose a username and password, land in `members` and `family`, and
+set up MFA before they're signed in.
 
-**Wiki access.** Add or remove them from `wiki-users` in the directory's
-admin UI. Authentik's gate follows at its next directory sync, and within
-a couple of minutes of that `firn-app-access-wiki` blocks the account of
-someone who left, or lifts its own block for someone who's back. Declared in config
-instead, a change reaches Authentik on the deploy itself.
+**Wiki access.** For someone who joined: add or remove them from
+`wiki-users` in Authentik's admin UI. Authentik's gate follows at once, and
+within a couple of minutes `firn-app-access-wiki` blocks the account of
+someone who left, or lifts its own block for someone who's back. For
+alice and bob, change their `groups` in config; it applies on the deploy.
 
-**Someone leaves for good.** Delete them in the directory's admin UI.
-Within 10 minutes they're gone from Authentik too. The wiki keeps their
-account, blocked, with their pages; their username stays taken until you
-delete that account in the wiki.
+**Someone leaves for good.** Declared: take them out of config, and the
+deploy disables them. Otherwise: deactivate them in Authentik. Either way
+the wiki keeps their account, blocked, with their pages; their username
+stays taken until you delete that account in the wiki.
 
 **Lock someone out for now.** Deactivate them in Authentik. Reactivate to
 undo.
 
-**Lost authenticator.** `firn-authentik-reset-user bob` on the host: bob
-keeps his password and his ID in every app, and sets up MFA again.
+**Lost password or authenticator.** Open the person in Authentik's admin
+UI, *Create recovery link*, and send it: it sets a new password and a new
+second factor. Their ID in every app stays.
 
 **Backups.** Back up `/srv/firn` and Postgres (Authentik's database), with
-`lldap`, `authentik` and `authentik-worker` stopped while you copy.
+`authentik` and `authentik-worker` stopped while you copy.
 
 **Reinstalling the host.** Install NixOS with the same config, with `/srv`
-on the same disk (or restored). Everyone signs in as before, with the same
-IDs, so the wiki finds the same accounts. MFA devices, sessions and
-anything set in Authentik's admin UI (invitations, for one) live in its
-database: restore Postgres too, or everyone sets up MFA again.
+on the same disk (or restored), and restore Postgres. Everyone signs in as
+before, with the same IDs, so the wiki finds the same accounts. Without
+Postgres, alice and bob are still there with the same IDs, but everyone
+else who joined, every password and every second factor is gone.

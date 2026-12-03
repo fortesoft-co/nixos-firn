@@ -112,7 +112,7 @@ in
       };
     };
     # Right after people and groups are applied, not a minute later.
-    systemd.services.firn-users = mkIf (!cfg.directorySource.enable) {
+    systemd.services.firn-users = {
       wants = [ "firn-member-lists.service" ];
     };
   };

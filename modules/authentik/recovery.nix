@@ -1,6 +1,5 @@
 # Reset links: an admin's way back in for someone who forgot their password
-# or lost their second factor. For people in Authentik (not with
-# directorySource).
+# or lost their second factor.
 {
   config,
   lib,
@@ -21,7 +20,7 @@ let
     policyBinding
     ;
 
-  on = cfg.enable && !cfg.directorySource.enable;
+  on = cfg.enable;
   prefix = "firn-recovery";
   field = promptField "${prefix}-field";
   minLength = cfg.joining.minPasswordLength;

@@ -44,7 +44,7 @@ in
       default = "firn";
       description = ''
         Which units to watch. "firn": the stack's own units on this host
-        (directory, Authentik, app accounts, certificates, nginx, dnsmasq,
+        (Authentik, app accounts, certificates, nginx, dnsmasq,
         the tunnel, state setup) plus `units`. "all": every service on the
         host, the ones you write included.
       '';

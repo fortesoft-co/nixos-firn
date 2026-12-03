@@ -10,20 +10,20 @@ Everything the stack has to remember then lives under one path:
 
 | Folder | What | Mounted at |
 |---|---|---|
-| `lldap/` | the [directory](directory.md), every user's ID included | `/var/lib/lldap` |
 | `authentik/` | [Authentik](authentik.md)'s media and certificates | `/var/lib/authentik` |
 | `app-access/` | which blocks are [app access](app-access.md)' own | `/var/lib/firn-app-access` |
 
 Each is bind-mounted at the service's usual path, so nothing else in the
-config changes. A reinstalled host with the same config and that path
-comes back with the same people and the same IDs, and no app sees
-strangers.
+config changes.
 
 Not included: Authentik's database is in Postgres
 (`services.postgresql.dataDir`), and certificates are reissued on their own.
-Move or back up Postgres separately.
+Move or back up Postgres separately. The database holds everyone who isn't
+declared in config, with their IDs, passwords and second factors; a host
+rebuilt without it still has the declared people, with the same IDs, so no
+app sees strangers, but they set their password again.
 
-`directory.stateDir` and `authentik.stateDir` override one folder each.
+`authentik.stateDir` overrides its folder.
 
 ## Turning it on for a running host
 
@@ -36,8 +36,7 @@ One switch. For each folder, the first time it is missing or empty:
 - the original stays where it was, for you to delete once you're happy;
 - later starts copy nothing.
 
-lldap and Authentik then run as static system users instead of
-DynamicUser, since a DynamicUser's state can't sit on a bind mount.
+Authentik then runs as a static system user instead of DynamicUser, since a DynamicUser's state can't sit on a bind mount.
 
 The switch mounts the new folders. A folder whose mount changed (moving
 `stateDir`, or Authentik's from a path you set before) needs a reboot to
@@ -56,15 +55,15 @@ mv /srv/authentik /srv/firn/authentik   # same filesystem: a rename
 
 - The parent of `stateDir` is mounted by the host (in `fileSystems`); each
   folder's setup waits for it.
-- `lldap/` and `authentik/` are owned by their service's user, fixed on
+- `authentik/` is owned by Authentik's user, fixed on
   every boot; in `app-access/`, each app's unit owns its own folder.
 - Without a `stateDir` nothing changes: services use `/var/lib` as before.
 
 ## Backups
 
-Stop the services that write while you copy (lldap's database is SQLite):
-`lldap.service`, `authentik.service`, `authentik-worker.service`, and
-Postgres for Authentik's database. Restoring is the reverse: put the folders
+Stop the services that write while you copy: `authentik.service`,
+`authentik-worker.service`, and Postgres for Authentik's database (or dump
+it with `pg_dump` while it runs). Restoring is the reverse: put the folders
 back under `stateDir` before the first boot.
 
 | Option | Default | |

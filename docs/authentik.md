@@ -4,8 +4,7 @@
 
 Single sign-on with [Authentik](https://goauthentik.io), configured from
 Nix: OIDC clients, forward auth for apps without a login, people and groups
-declared here or synced from the [directory](directory.md), invitations, enforced MFA and a
-public login. Nothing needs the admin UI. It builds on
+declared here, invitations, enforced MFA and a public login. Nothing needs the admin UI. It builds on
 [authentik-nix](https://github.com/nix-community/authentik-nix), which the
 flake brings in.
 
@@ -19,10 +18,6 @@ services.firn.authentik = {
     tokenFile = "/run/secrets/authentik-api-token";
   };
   dashboard.tls = true;                 # https://auth.lan.example.com
-  directorySource = {
-    enable = true;
-    bindPasswordFile = "/run/secrets/authentik-bind";
-  };
   mfa.enforce = true;
 };
 ```
@@ -32,9 +27,7 @@ services.firn.authentik = {
 - [Apps without a login](#apps-without-a-login)
 - [Declared people](#declared-people)
 - [Joining and signing in](#joining-and-signing-in)
-- [Users from the directory](#users-from-the-directory)
 - [User IDs apps see](#user-ids-apps-see)
-- [Inviting people into the directory](#inviting-people-into-the-directory)
 - [MFA](#mfa)
 - [Going public](#going-public)
 - [Anything else](#anything-else)
@@ -122,8 +115,7 @@ from the file on every boot, so a rebuilt database needs nothing by hand.
 instead of nginx.
 
 The LDAP outpost (`outposts.ldap`) does the same for apps that only speak
-LDAP but should see Authentik's users. Apps that can bind to the
-[directory](directory.md) itself don't need it.
+LDAP: they bind to it and see Authentik's people and groups.
 
 ## Declared people
 
@@ -235,8 +227,6 @@ has one, given to them directly or through a group, firn reports it once,
 as a `NOTE` in the unit's log, and `firn-users list` shows it while it lasts.
 Nothing is removed.
 
-`users` and `groups` can't be combined with `directorySource`.
-
 ## Joining and signing in
 
 ```nix
@@ -247,8 +237,7 @@ services.firn.authentik = {
 };
 ```
 
-For people in Authentik, not with `directorySource`. firn declares two
-groups, `members` and `inviters`.
+firn declares two groups, `members` and `inviters`.
 
 - **Only members sign in.** After the right password, anyone outside
   `members` who isn't an Authentik admin is stopped, before MFA. Declared
@@ -288,96 +277,16 @@ with MFA enforced, has them set up a new one before signing them in. A
 link works once; *Token duration* sets how long it's valid. Until an email
 server is set up, this is how people get back in.
 
-## Users from the directory
-
-`directorySource.enable` syncs users and groups from LDAP into Authentik.
-With [directory](directory.md) on the same host it is wired for you: the
-URL and base DN, and Authentik's own bind account, declared in the
-directory with `bindPasswordFile` as its password.
-
-- **Passwords go back.** With `passwordWriteback`, a password changed in
-  Authentik is written to the directory, so it holds everywhere. The bind
-  account is in `lldap_password_manager` for that (`lldap_strict_readonly`
-  without write-back).
-- **Removed there, removed here.** Delete someone in lldap and within
-  `removeDeletedUsers.interval` they're removed from Authentik as well:
-  sessions, MFA devices, consents. A run that would remove more than
-  `maxPerRun` removes none and fails `authentik-directory-prune.service`, as
-  does a search that fails or finds nobody. Superusers are never removed.
-  Apps that keep their own copy of the account keep it, data and all, but
-  no longer let the person sign in (see [app access](app-access.md) for
-  the other ways in).
-- **Locking out, keeping the account:** deactivate the user in Authentik.
-- **Deleting a directory user in Authentik is refused** (through firn's
-  nginx), with a message saying why: the directory still has them, and the
-  sync would bring them back without their MFA devices. Users that don't
-  come from the directory can be deleted as usual.
-- **Rebuilding someone's Authentik side:** `firn-authentik-reset-user
-  <name>` on the host deletes it on purpose and resyncs. Same directory ID
-  and password, so apps still know them; they set up MFA again.
-
 ## User IDs apps see
 
-OIDC apps know each person by the ID Authentik sends (`sub`).
+OIDC apps know each person by the ID Authentik sends (`sub`): the
+person's ID, kept in Authentik as the attribute `upn`. Declared people have
+the `id` config gives them; anyone else gets a new one when they first sign
+in to an app, or from `firn-users` within minutes. It never changes, so a
+rebuilt database with the same declared IDs is recognized by every app.
 
-**People in Authentik** (no directory): the person's ID, kept in Authentik
-as the attribute `upn`. Declared people have the `id` config gives them;
-anyone else gets a new one when they first sign in to an app, or from
-`firn-users` within minutes. It never changes, so a rebuilt database with
-the same declared IDs is recognized by every app.
-
-**With the directory**, it is the directory account's own ID
-(`idAttribute`, `entryUUID`), stored on the Authentik user by the sync:
-
-- **It survives Authentik.** A user deleted in Authentik and brought back
-  by the sync has the same ID, so apps still recognize them.
-- **A reused username is a new person.** A new directory account gets a new
-  ID even under an old name, so an app matching people by ID never hands
-  it the previous owner's account.
-- **Local users keep Authentik's ID.** akadmin and other users that don't
-  come from the directory get Authentik's own hashed ID.
-
-Apps that already knew people by Authentik's hashed ID (a directory added
-later, or an existing install) learn the new one from
-`directorySource.subjectMap`: a file of `<old ID> <new ID>` lines, written
-from the directory before the sync switches anyone over and refreshed every
-10 minutes. Link each app's accounts to the new ID from it before the
-switch. ([App access](app-access.md) no longer does this: without the
-directory, IDs don't change.)
-
-## Inviting people into the directory
-
-```nix
-services.firn.authentik.enrollment = {
-  enable = true;
-  grantableGroups = [ "git-users" ];   # what an invitation may hand out
-};
-services.firn.directory.users.alice.groups = [ "members" ];   # existing users
-```
-
-Enrollment needs the directory and `directorySource` on the same host: new
-accounts are created in the directory, not in Authentik, and reach
-Authentik through the sync.
-
-- **Invitations.** In the admin UI, *Directory → Invitations*: pick the
-  `firn-enrollment` flow, optionally with fixed data
-  `{"groups": ["git-users"]}`, and send the link. The person fills in
-  username, name, email and password. The form checks the username and
-  email are free before anything is written. The account lands in
-  `members` plus the invitation's groups and syncs within seconds (a few
-  minutes if a sync was already running). No email server needed.
-- **Who can log in.** Only members of `accessGroup` (`members`). Everyone
-  else is told their account is waiting for approval; superusers are
-  exempt. Put existing users in it before turning this on.
-- **Open sign-up** (`signup = true`) adds a *Sign up* link to the login
-  page. Those accounts get no groups. Approve someone by adding them to
-  `members` in lldap's admin UI; reject them by deleting the account.
-- **Names apps still hold are taken.** See
-  [held names](directory.md#held-names).
-- **Safe by construction.** Only the Authentik server can open the
-  directory's enrollment socket, which refuses any group outside
-  `grantableGroups` (and lldap's admin groups always) and never logs or
-  stores the password.
+A new person under an old username gets a new ID, so an app that matches
+people by ID never hands them the previous owner's account.
 
 ## MFA
 

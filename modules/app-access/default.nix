@@ -36,18 +36,12 @@ let
 
   hasAuthentik = options.services ? firn.authentik && config.services.firn.authentik.enable;
   ak = config.services.firn.authentik;
-  hasDirectory = options.services ? firn.directory && config.services.firn.directory.enable;
-  directory = config.services.firn.directory;
-  # Where joining looks for held names: Authentik's own people only.
-  joiningHeldNames = hasAuthentik && !ak.directorySource.enable;
 
-  # Groups an app may name: declared ones, wherever this host declares them.
-  knownGroups =
-    optionals hasAuthentik (attrNames ak.groups) ++ optionals hasDirectory (attrNames directory.groups);
-  checkGroups = hasAuthentik || hasDirectory;
+  # Groups an app may name: those declared in Authentik, when it's on.
+  knownGroups = attrNames ak.groups;
+  checkGroups = hasAuthentik;
 
   stateDir = name: "/var/lib/firn-app-access/${name}";
-  oldStateDir = name: "/var/lib/firn-accounts/${name}";
 
   statements = types.coercedTo types.str singleton (types.listOf types.str);
 
@@ -194,12 +188,7 @@ let
         heldNamesFile = mkOption {
           type = types.nullOr types.str;
           default =
-            if joiningHeldNames then
-              "${ak.joining.heldNamesDir}/${name}"
-            else if hasDirectory then
-              "${directory.enrollment.heldNamesDir}/${name}"
-            else
-              null;
+if hasAuthentik then "${ak.joining.heldNamesDir}/${name}" else null;
           defaultText = literalExpression ''"''${config.services.firn.authentik.joining.heldNamesDir}/<name>"'';
           description = ''
             Where the names the app holds are published, for someone joining
@@ -329,20 +318,6 @@ let
       }
     );
 
-  # The record of which blocks are firn's, from before the rename
-  # (services.firn.accounts), so they're still lifted when people are back.
-  carryOver =
-    name:
-    pkgs.writeShellScript "firn-app-access-${name}-carry-over" ''
-      new=${stateDir name}
-      old=${oldStateDir name}/state.json
-      if [ ! -e "$new/state.json" ] && [ -f "$old" ]; then
-        ${pkgs.coreutils}/bin/cp "$old" "$new/state.json"
-        ${pkgs.coreutils}/bin/chown --reference="$new" "$new/state.json"
-        echo "${name}: carried over which blocks are firn's from $old"
-      fi
-    '';
-
   publishNames =
     name: app:
     pkgs.writeShellScript "firn-app-access-${name}-publish" ''
@@ -381,7 +356,6 @@ let
         serviceConfig = mkMerge [
           {
             Type = "oneshot";
-            ExecStartPre = "+${carryOver name}";
             ExecStart = "${python} ${./scripts/app-access.py} ${runConfig name app}";
             StateDirectory = "firn-app-access/${name}";
             StateDirectoryMode = "0700";
@@ -441,16 +415,8 @@ in
         name = "firn-app-access";
         source = "${firnState}/app-access";
         target = "/var/lib/firn-app-access";
-        # Each app's unit owns its own directory (StateDirectory=). Oldest
-        # first: a later copy wins. What was services.firn.accounts' state,
-        # under DynamicUser, then a static user, then on stateDir; then
-        # this module's own, from before stateDir.
-        oldPaths = [
-          "/var/lib/private/firn-accounts"
-          "/var/lib/firn-accounts"
-          "${firnState}/accounts"
-          "/var/lib/firn-app-access"
-        ];
+        # Each app's unit owns its own directory (StateDirectory=).
+        oldPaths = [ "/var/lib/firn-app-access" ];
       }
     ))
     (optionalAttrs (options.services ? firn.authentik) {

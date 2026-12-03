@@ -8,8 +8,7 @@
 # Covered: blocking people outside the groups and lifting only our own
 # blocks; any one of several groups is enough; admins are allowed; an
 # admin's block stays; accounts made inside the app are never touched, and
-# reported once; which blocks are firn's carries over from
-# services.firn.accounts; the per-run block limit; a missing members file
+# reported once; the per-run block limit; a missing members file
 # changes nothing; a failed step doesn't stop held names; dry run changes
 # nothing; the SQL adapter on sqlite3 and postgres.
 # With Authentik writing the lists: tests/app-access-authentik.nix.
@@ -23,7 +22,7 @@ let
       (1, 'alice', 'id-alice'), (2, 'bob', 'id-bob'), (3, 'carol', 'id-carol'),
       (4, 'admin', NULL), (7, 'boss', 'id-boss');
     INSERT INTO accounts (id, name, sso_id, disabled) VALUES
-      (5, 'dave', 'id-dave', 1), (6, 'erin', 'id-erin', 1);
+      (5, 'dave', 'id-dave', 1), (6, 'erin', 'id-erin', 0);
     INSERT INTO orgs VALUES ('acme');
   '';
 
@@ -160,9 +159,6 @@ pkgs.testers.runNixOSTest {
           runuser -u notes -- psql -q -v ON_ERROR_STOP=1 notes -c 'DROP TABLE IF EXISTS accounts, orgs' -f ${schema}
           install -d /var/lib/media
           install -m 0644 ${mediaUsers} /var/lib/media/users.json
-          # Left by services.firn.accounts: erin's block is firn's.
-          install -d -m 0700 /var/lib/firn-accounts/notes
-          echo '{"blocked": ["6"]}' > /var/lib/firn-accounts/notes/state.json
         '';
       };
 
@@ -273,11 +269,6 @@ pkgs.testers.runNixOSTest {
         assert "accounts made inside the app, left alone: admin" in out, out
         rerun("firn-app-access-notes")
         assert journal("firn-app-access-notes").count("made inside the app") == 1
-
-    with subtest("which blocks are firn's carries over from services.firn.accounts"):
-        assert "carried over which blocks are firn's" in journal("firn-app-access-notes")
-        assert not disabled("erin")
-        assert state("notes")["blocked"] == ["3"], state("notes")
 
     with subtest("held names: every account and organization"):
         assert machine.succeed("cat /run/held-names/notes").split() == ["acme", "admin", "alice", "bob", "boss", "carol", "dave", "erin"]

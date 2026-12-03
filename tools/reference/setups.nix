@@ -1,6 +1,5 @@
-# Hosts that turn on everything firn has, for the reference's lists of units
-# and commands. Evaluated only, never built. Two, because the directory and
-# declared people don't go together.
+# A host that turns on everything firn has, for the reference's lists of
+# units and commands. Evaluated only, never built.
 { self }:
 let
   common = {
@@ -84,26 +83,5 @@ in
         ];
       };
     };
-  };
-
-  directory = {
-    imports = [
-      self.nixosModules.default
-      common
-    ];
-    services.firn.directory = {
-      enable = true;
-      baseDn = "dc=example,dc=com";
-      adminPasswordFile = "/run/secrets/lldap-admin";
-      groups.family = { };
-    };
-    services.firn.authentik = {
-      directorySource = {
-        enable = true;
-        bindPasswordFile = "/run/secrets/authentik-bind";
-      };
-      enrollment.enable = true;
-    };
-
   };
 }

@@ -33,8 +33,6 @@
     ./forward-auth.nix
     ./oidc
     ./gate-groups
-    ./directory-source
-    ./enrollment.nix
     ./joining
     ./recovery.nix
     ./member-lists

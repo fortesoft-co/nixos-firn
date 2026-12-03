@@ -81,8 +81,8 @@ it at dnsmasq instead.
 
 ## With the other modules
 
-- **web and directory and authentik** derive their default names from
-  `internalDomain`: `ldap.lan.example.com`, `auth.lan.example.com`.
+- **web and authentik** derive their default names from `internalDomain`:
+  `auth.lan.example.com`.
 
 ## Options
 

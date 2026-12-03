@@ -24,19 +24,18 @@ ntfys://tk_yourtoken@ntfy.example.com/gateway
 What an alert looks like:
 
 ```
-gateway: authentik-directory-prune.service failed
-authentik-directory-prune.service failed (exit-code) at 2026-11-22 03:10:02 UTC.
+gateway: firn-app-access-wiki.service failed
+firn-app-access-wiki.service failed (exit-code) at 2026-11-22 03:10:02 UTC.
 
-2026-11-22T03:10:02+0000 gateway authentik-directory-prune-start[2214]: source directory: 12 users are gone
-from the directory, more than the limit of 5 per run; removing none. Check the directory, ...
+2026-11-22T03:10:02+0000 gateway python3[2214]: 12 accounts lost access, more than the limit of 5
+per run; blocking none: alice, bob, ...
 ```
 
 ## What's watched
 
 - **`scope = "firn"`** (the default): the stack's own units on this host:
-  the directory and its provisioning, Authentik and its setup units, app
-  accounts, certificates, nginx, dnsmasq, the tunnel, and state setup.
-  Add your own with `units`, e.g. a backup job.
+  Authentik and its setup units, app access, certificates, nginx, dnsmasq,
+  the tunnel, and state setup. Add your own with `units`, e.g. a backup job.
 - **`scope = "all"`**: every service on the host, including the ones you
   write, with no per-unit config.
 

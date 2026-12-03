@@ -6,8 +6,8 @@ layer you build on, that does TLS, single sign-on, MFA and a public login, and
 never once made you click through an admin panel to get there.
 
 nixos-firn is a self-hosted web gateway for NixOS: split-horizon DNS, an nginx
-vhost registry with real certificates, a user directory, and Authentik single
-sign-on. Each part is a NixOS module that works alone and wires itself to the
+vhost registry with real certificates, and Authentik single sign-on with the
+people declared in config. Each part is a NixOS module that works alone and wires itself to the
 others when they share a host. Declare it, deploy it, and every service gets a
 name, a certificate and a login. It works on its own: bring whatever apps you
 like.
@@ -27,24 +27,22 @@ like.
 - **A vhost registry.** A service adds one entry (`host`, `port`, `tls = true`)
   and gets an nginx vhost with TLS, HTTP→HTTPS redirects, WebSockets, basic auth
   or SSO, whichever it asks for.
-- **A user directory that belongs to nobody.** [lldap](https://github.com/lldap/lldap)
-  holds users and groups declared in config, independent of any one app or
-  identity provider. Declared passwords are *initial* passwords: after the first
-  login they belong to the user, and config never resets them.
-- **Single sign-on.** [Authentik](https://goauthentik.io) syncs users and
-  groups from the directory and writes password changes back to it. Users change
-  their password once and it holds everywhere. Remove someone from the
-  directory and they're removed from Authentik too, a few at a time at most,
-  so a broken directory can't empty it.
+- **Single sign-on, with the people in config.** [Authentik](https://goauthentik.io)
+  holds the people and groups you declare, each with an ID that never
+  changes, so a database rebuilt from nothing is still recognized by every
+  app. Declared passwords are *initial* passwords: after the first login they
+  belong to the person, and config never resets them. Everyone else is
+  managed in Authentik's admin interface.
 - **OIDC clients from config.** Declare a client (redirect URIs, allowed groups)
   and get the provider, the application and its secret, with no admin UI step.
   Apps without their own login can sit behind Authentik's forward auth instead.
-- **New people by invitation, straight into the directory.** Create an
-  invitation in Authentik's admin UI and send the link. The person picks a
-  username and password, and the account is created in lldap, not in
-  Authentik, with the groups the invitation names. No email server needed,
-  and no shell on the server. Open sign-up is one option away; those
-  accounts wait until you approve them in the directory.
+- **New people by invitation.** Create an invitation in Authentik's admin UI,
+  or let the people you trust do it, and send the link. The person picks a
+  username and password and gets the groups the invitation names. No email
+  server needed, and no shell on the server.
+- **Apps' own accounts follow.** Take someone out of an app's groups, or
+  disable them, and their account in the app is blocked within minutes, not
+  just their sign-in.
 - **MFA, enforced.** One option makes every login require a second factor:
   passkeys and security keys, authenticator apps, and recovery codes. Users
   without one are walked through enrollment at their next login.
@@ -70,12 +68,11 @@ nixos-firn makes guarantees:
 - **Nothing secret is passed on a command line or in the environment.** Each
   secret reaches exactly the unit that needs it as a systemd credential
   (`LoadCredential=`). systemd reads the root-only source file and hands a copy
-  to that unit alone. No other user or service can read it; the lldap daemon,
-  for one, never sees the passwords used to provision its users. Where a
+  to that unit alone. No other user or service can read it. Where a
   tool only takes a secret as an argument, the module goes around it (an API, a
   private temp file, or a direct database write) rather than passing it.
 - **Store paths stay clean.** Generated Authentik blueprints carry no client
-  secrets or bind passwords. Those are set after the blueprints apply, from the
+  secrets or passwords. Those are set after the blueprints apply, from the
   credentials.
 
 The VM tests check this: they grep the process table and the generated
@@ -89,11 +86,10 @@ or a file you put there yourself.
 
 | Module | Options | What it does | With the others on the host |
 |---|---|---|---|
-| [`dns`](docs/dns.md) | `services.firn.dns` | dnsmasq for the internal zone, extra local records, upstream forwarding | Other modules derive their default names from the zone (`auth.lan.example.com`, `ldap.lan.example.com`) |
+| [`dns`](docs/dns.md) | `services.firn.dns` | dnsmasq for the internal zone, extra local records, upstream forwarding | Other modules derive their default names from the zone (`auth.lan.example.com`) |
 | [`web`](docs/web.md) | `services.firn.web` | nginx vhost registry, ACME DNS-01 certificates, public sites through the tunnel, real client IPs, firewall | Admin UIs and forward-auth gates register themselves here |
-| [`directory`](docs/directory.md) | `services.firn.directory` | lldap with declarative users and groups, and an enrollment endpoint for new accounts | Admin UI on `ldap.<zone>`; Authentik's bind account is created for you |
-| [`authentik`](docs/authentik.md) | `services.firn.authentik` | Authentik server, worker and outposts; OIDC clients, forward-auth apps, MFA, invitations, public login | Syncs from the directory, registers its vhosts, adds tunnel ingress |
-| [`appAccess`](docs/app-access.md) | `services.firn.appAccess` | Apps' own accounts follow who may use them: blocks people outside the app's groups or disabled, keeps the names apps hold from newcomers | One unit per app; the app is reached through a small adapter |
+| [`authentik`](docs/authentik.md) | `services.firn.authentik` | Authentik server, worker and outposts; declared people and groups, OIDC clients, forward-auth apps, MFA, invitations, public login | Registers its vhosts, adds tunnel ingress |
+| [`appAccess`](docs/app-access.md) | `services.firn.appAccess` | Apps' own accounts follow who may use them: blocks people outside the app's groups or disabled, keeps the names apps hold from newcomers | Reads who is in which group from Authentik; one unit per app, reached through a small adapter |
 | [`alerts`](docs/alerts.md) | `services.firn.alerts` | A message when a unit fails and when it recovers, once per streak, through Apprise (ntfy, Matrix, email, …) or a command | Watches the stack's own units, or every service |
 | `default` | all of the above | plus [nixos-cloudflared](https://github.com/fortesoft-co/nixos-cloudflared) for the tunnel (off until you enable it) | |
 
@@ -109,7 +105,7 @@ or a file you put there yourself.
     nixosConfigurations.gateway = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        # Everything; or pick nixosModules.dns, .web, .directory, .authentik, .appAccess, .alerts.
+        # Everything; or pick nixosModules.dns, .web, .authentik, .appAccess, .alerts.
         nixos-firn.nixosModules.default
         ./gateway.nix
       ];
@@ -138,22 +134,7 @@ or a file you put there yourself.
   services.firn.web.enable = true;
   services.firn.tunnelConfig.cloudflare.dnsTokenFile = "/run/secrets/cloudflare-dns";
 
-  # Users and groups: the source of truth.
-  services.firn.directory = {
-    enable = true;
-    baseDn = "dc=example,dc=com";
-    adminPasswordFile = "/run/secrets/lldap-admin";
-    dashboard.tls = true; # https://ldap.lan.example.com
-    groups.family = { };
-    users.alice = {
-      email = "alice@example.com";
-      displayName = "Alice";
-      groups = [ "family" ];
-      initialPasswordFile = "/run/secrets/alice-initial";
-    };
-  };
-
-  # Single sign-on, synced from the directory, with MFA.
+  # Single sign-on with MFA, and the people config owns.
   services.firn.authentik = {
     enable = true;
     secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/authentik-secret-key";
@@ -163,20 +144,23 @@ or a file you put there yourself.
       tokenFile = "/run/secrets/authentik-api-token";
     };
     dashboard.tls = true; # https://auth.lan.example.com
-    directorySource = {
-      enable = true;
-      bindPasswordFile = "/run/secrets/authentik-bind";
-    };
     mfa.enforce = true;
+    groups.family = { };
+    users.alice = {
+      id = "6f1c2b0a-4d1e-4c55-9a53-0b7c1f3f2d11"; # uuidgen, once
+      email = "alice@example.com";
+      displayName = "Alice";
+      groups = [ "members" "family" ];
+      initialPasswordFile = "/run/secrets/alice-initial";
+    };
   };
 }
 ```
 
 Deploy it, and:
 
-- `https://ldap.lan.example.com` and `https://auth.lan.example.com` are up, with
-  valid certificates;
-- alice exists in lldap and in Authentik, in the `family` group;
+- `https://auth.lan.example.com` is up, with a valid certificate;
+- alice exists in Authentik, in the `family` group, with her ID;
 - her first login asks her to set up a passkey or an authenticator app.
 
 ## Plugging in an app
@@ -216,10 +200,8 @@ in nixos-firn.
 - **[web](docs/web.md)**: vhosts, certificates, public sites, the client's address, shaping a vhost.
 - **[tunnel](docs/tunnel.md)**: the provider behind your domain, and its
   credentials.
-- **[directory](docs/directory.md)**: users and groups, what config owns,
-  group files, enrollment and held names.
-- **[authentik](docs/authentik.md)**: OIDC clients, forward auth, the
-  directory sync, user IDs, invitations, MFA, going public.
+- **[authentik](docs/authentik.md)**: OIDC clients, forward auth, declared
+  people and groups, user IDs, invitations, MFA, going public.
 - **[app access](docs/app-access.md)**: blocking and held names in the
   apps themselves; the SQL adapter and writing your own.
 - **[alerts](docs/alerts.md)**: hearing about failures, once, through
@@ -240,13 +222,12 @@ nix flake check
 
 | Check | What it proves |
 |---|---|
-| `directory` | Users, groups and initial passwords are provisioned; group members are published by directory ID; secrets are readable only by the unit that needs them; a password the user changed survives re-provisioning; provisioning is idempotent |
-| `app-access` | People outside the groups are blocked and their sessions revoked, and lifted when back, while an admin's block and accounts made in the app are left alone (and reported once); any one group is enough, and admins may; which blocks are firn's carries over from `services.firn.accounts`; more blocks than the limit apply none; a missing members file changes nothing; a failed step still publishes held names; dry run changes nothing; an app that can't block is matched by name and has its sessions revoked once; the SQL adapter on sqlite3 and postgres |
+| `app-access` | People outside the groups are blocked and their sessions revoked, and lifted when back, while an admin's block and accounts made in the app are left alone (and reported once); any one group is enough, and admins may; more blocks than the limit apply none; a missing members file changes nothing; a failed step still publishes held names; dry run changes nothing; an app that can't block is matched by name and has its sessions revoked once; the SQL adapter on sqlite3 and postgres |
 | `app-access-authentik` | The lists come from Authentik: a group's members, a group inside it, the admins, and not the disabled; changes made in Authentik reach the app's accounts; apps get the declared ID; someone made in Authentik's UI gets an ID at sign-in to an app, and apps get that one, or from `firn-users` before; names the app holds are refused when joining |
-| `state` | Turning on `stateDir` for a running host copies lldap's and app access state (`services.firn.accounts`' too) once (DynamicUser's private folder included) and bind-mounts it back; every user keeps their ID; the originals stay; a later start copies nothing |
-| `authentik-directory` | Authentik's bind account gets its managed password; a client limited to a directory group is there after the first boot, once the sync has brought the group; users and group memberships sync from lldap into Authentik; a password set in Authentik is written back to lldap; deleting a directory user through nginx is refused with a reason while local users can be deleted, and the reset command rebuilds one with the same ID; directory users carry the directory's ID, OIDC clients send it, local users keep Authentik's, the subject map pairs old and new IDs, and the ID survives the user being re-created; a user deleted in lldap is removed from Authentik, a superuser is not; more removals than the limit apply none; no secret on a command line |
+| `state` | Turning on `stateDir` for a running host copies a DynamicUser service's state (its private folder) and app access state once and bind-mounts it back; the service keeps its data; the originals stay; a later start copies nothing |
+| `authentik-users` | Declared people and groups are made as declared and kept so; built-in accounts keep their file's password and are never taken over; locks are kept, except by root; an ID is never given twice and never changes; renames are recognized by ID; existing accounts are taken over only when everything matches; removed people are disabled, too many at once none; deleting what config declares is refused in the UI, and deleted another way comes back with the same ID; everyone gets an ID; no password in the store, on a command line or in the journal |
+| `authentik-joining` | Only an invitation opens the join flow; inviters can invite and nothing else; the form refuses taken, held and reserved names and a short password; joining makes a member with an ID, the invitation's groups and a second factor; an invitation can't give more than it may, nor outlive its inviter's right; only members and admins sign in; a reset link gives a new password and second factor; closed means no joining |
 | `authentik-oidc` | OIDC clients get the declared IDs, redirect URIs, grants, group bindings and secrets; discovery is served; no secret in the store or the process table |
-| `authentik-enrollment` | An invitation creates the account in the directory with its groups, and it syncs and logs in, even when a sync was already running; the form reports a taken username or short password without writing anything; a used invitation is refused; logins outside the access group wait for approval; an invitation can't grant other groups; a name an app still holds is taken; the enrollment socket is closed to other users; no password on a command line or in the journal |
 | `alerts` | A failing unit sends one alert, with its journal lines, through Apprise and a command; failing again sends nothing; the first success says it recovered; scope `firn` leaves other units alone and `all` watches every one, early-boot oneshots included without restarting them; an undelivered alert is retried; alert units never alert about themselves; the Apprise URLs are on no command line and in no journal |
 | `dns` | Names are answered whether public or not, exactly, and nothing under them; everything else goes to the host's own DNS servers; LAN and VPN clients may ask, the internet may not, under iptables and nftables and beside systemd-resolved; without a firewall, only own subnets; the host finds its names with dnsmasq down; `tunnelConfig` fills in certificates and tunnel, and refuses half a setup |
 | `docs` | Every option of every module is in its page under `docs/` or its generated reference; `docs/reference/` is up to date; every link and heading anchor in the docs resolves (no VM) |

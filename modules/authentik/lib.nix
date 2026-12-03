@@ -20,8 +20,6 @@ let
   hasLocalweb = options.services ? firn.web && config.services.firn.web.enable;
   hasLocaldns = options.services ? firn.dns && config.services.firn.dns.enable;
   hasCloudflared = options.services ? cloudflared && config.services.cloudflared.enable;
-  directoryDeclared = options.services ? firn.directory;
-  hasDirectory = directoryDeclared && config.services.firn.directory.enable;
 
   publicDomain = cfg.dashboard.publicDomain;
 
@@ -231,8 +229,6 @@ in
     hasLocalweb
     hasLocaldns
     hasCloudflared
-    directoryDeclared
-    hasDirectory
     publicDomain
     effectiveDomain
     localTls
