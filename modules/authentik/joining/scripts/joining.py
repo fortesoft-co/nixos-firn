@@ -4,7 +4,7 @@
 #   FIRN_JOINING   the settings, as JSON (nothing secret in it)
 #
 # - The inviters' role: exactly the rights to invite, given to the group
-#   `inviters`. Rights added to the role in Authentik are taken away again.
+#   `firn_inviters`. Rights added to the role in Authentik are taken away again.
 # - Invitations: every one single use, valid for at most `days` from when
 #   firn first sees it. The join flow refuses one that isn't, too; this makes
 #   the links people were sent behave as they will at join time.

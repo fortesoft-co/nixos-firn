@@ -103,7 +103,18 @@ pkgs.testers.runNixOSTest {
         groups = [ "readers" ];
         initialPasswordFile = "/run/test-secrets/bob";
       };
-      specialisation.no-bob.configuration.services.firn.authentik.users = lib.mkForce people;
+      specialisation.no-bob.configuration =
+        { config, ... }:
+        {
+          # firn_admin, which firn ships, stays.
+          services.firn.authentik.users = lib.mkForce (
+            people
+            // lib.mapAttrs (_: s: {
+              inherit (s) id uidNumber groups;
+              builtIn = true;
+            }) config.services.firn.authentik.shipped.users
+          );
+        };
       virtualisation.additionalPaths = [ nodes.current.system.build.toplevel ];
     };
 

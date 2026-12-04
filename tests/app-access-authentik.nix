@@ -112,7 +112,7 @@ pkgs.testers.runNixOSTest {
             id = ids.alice;
             uidNumber = uids.alice;
             groups = [
-              "members"
+              "firn_members"
               "readers"
             ];
             initialPasswordFile = "/run/test-secrets/alice";
@@ -120,13 +120,13 @@ pkgs.testers.runNixOSTest {
           bob = {
             id = ids.bob;
             uidNumber = uids.bob;
-            groups = [ "members" ];
+            groups = [ "firn_members" ];
           };
           olga = {
             id = ids.olga;
             uidNumber = uids.olga;
             groups = [
-              "members"
+              "firn_members"
               "ops"
             ];
           };
@@ -222,7 +222,7 @@ pkgs.testers.runNixOSTest {
     def new_person(name):
         u = post("/core/users/", {"username": name, "name": name.title(), "type": "internal", "path": "users"})
         post(f"/core/users/{u['pk']}/set_password/", {"password": f"{name}-password-1"})
-        post(f"/core/groups/{group('members')['pk']}/add_user/", {"pk": u["pk"]})
+        post(f"/core/groups/{group('firn_members')['pk']}/add_user/", {"pk": u["pk"]})
         return u
 
     machine.wait_for_unit("authentik.service")

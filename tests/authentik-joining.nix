@@ -50,7 +50,7 @@ let
 in
 assert mentions "ops makes its members admins" { joining.offeredGroups = [ "ops" ]; };
 assert mentions "staff not declared" { joining.offeredGroups = [ "staff" ]; };
-assert mentions "so it can't make them admins" { groups.members.admin = true; };
+assert mentions "so it can't make them admins" { groups.firn_members.admin = lib.mkForce true; };
 assert !(mentions "services.firn.authentik" { joining.offeredGroups = [ "readers" ]; });
 assert warns "dave can't sign in" {
   users.dave = {
@@ -139,7 +139,7 @@ pkgs.testers.runNixOSTest {
             uidNumber = uids.alice;
             email = "alice@example.com";
             groups = [
-              "members"
+              "firn_members"
               "readers"
             ];
           };
@@ -148,8 +148,8 @@ pkgs.testers.runNixOSTest {
             uidNumber = uids.carol;
             email = "carol@example.com";
             groups = [
-              "members"
-              "inviters"
+              "firn_members"
+              "firn_inviters"
             ];
             initialPasswordFile = "/run/test-secrets/carol";
           };
@@ -273,20 +273,21 @@ pkgs.testers.runNixOSTest {
           code, out = call("GET", "/core/users/", token=inviter)
           assert code == 403 or [u["username"] for u in out["results"]] in ([], ["carol"]), (code, out)
 
-      with subtest("the form refuses taken, held and reserved names and a short password"):
+      with subtest("the form refuses taken, held and reserved names (firn prefix too) and a short password"):
           r = join(token,
               {"username": "alice", "name": "Bob", "email": "bob@example.com", "password": bob_pw},
               {"username": "ALERTS", "name": "Bob", "email": "bob@example.com", "password": bob_pw},
               {"username": "ak-bob", "name": "Bob", "email": "bob@example.com", "password": bob_pw},
+              {"username": "Firnbob", "name": "Bob", "email": "bob@example.com", "password": bob_pw},
               {"username": "bob", "name": "Bob", "email": "Alice@Example.com", "password": bob_pw},
               {"username": "bob", "name": "Bob", "email": "bob@example.com", "password": "short"},
           )
           errors = [json.dumps(s.get("response_errors", {})) for s in r["steps"]]
-          assert len(errors) == 5 and all(e != "{}" for e in errors), r["steps"]
-          assert all("taken" in e for e in errors[:3]), errors
-          assert "email address is already used" in errors[3], errors
-          assert "at least 12 characters" in errors[4], errors
-          assert user("bob") is None and user("ak-bob") is None
+          assert len(errors) == 6 and all(e != "{}" for e in errors), r["steps"]
+          assert all("taken" in e for e in errors[:4]), errors
+          assert "email address is already used" in errors[4], errors
+          assert "at least 12 characters" in errors[5], errors
+          assert user("bob") is None and user("ak-bob") is None and user("Firnbob") is None
 
       with subtest("joining makes a member with an ID and the invitation's groups, and sets up a second factor"):
           # The visit above spent the invitation.
@@ -297,7 +298,7 @@ pkgs.testers.runNixOSTest {
           assert r["secret"], r
           bob_secret = r["secret"]
           b = user("bob")
-          assert groups("bob") == ["members", "readers"], groups("bob")
+          assert groups("bob") == ["firn_members", "readers"], groups("bob")
           assert b["type"] == "internal" and b["is_active"] and not b["is_superuser"], b
           assert len(b["attributes"]["upn"]) == 36 and b["attributes"]["upn"] not in ids.values(), b
           assert "nixos-firn-managed" not in b["attributes"], b

@@ -26,7 +26,7 @@ let
 
   slug = "firn-ldap";
   role = "firn-ldap-search";
-  members = "members";
+  members = "firn_members";
   search = q ld.searchAccounts;
 
   # The sign-in an LDAP bind runs: username, password, the members-only rule
@@ -197,7 +197,7 @@ in
       description = ''
         Declared groups whose members may bind as themselves, with their own
         password (and, with `mfa.enforce`, their authenticator code after a
-        `;`: `password;123456`). Only `members` and admins get through,
+        `;`: `password;123456`). Only `firn_members` and admins get through,
         and someone with only a passkey can't. Empty: nobody binds as
         themselves, which is all an app that only looks people up needs.
       '';
@@ -210,7 +210,7 @@ in
       description = ''
         Built-in accounts (`users.<name>.builtIn`) that bind to look up
         everyone: apps and hosts reading people and groups. They see every
-        person and group, need no `members` and no second factor, and are
+        person and group, need no `firn_members` and no second factor, and are
         the only accounts with that right (the role `firn-ldap-search`,
         set back if changed in Authentik). With `mfa.enforce`, their
         password must not contain `;`.

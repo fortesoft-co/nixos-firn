@@ -41,6 +41,7 @@ if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,149}", username):
 elif (
     lower in ("akadmin", "authentik")
     or lower.startswith("ak-")
+    or any(lower.startswith(p) for p in FIRN["reservedPrefixes"])
     or lower in FIRN["held"]
     or held_by_an_app(lower)
     or User.objects.filter(username__iexact=username).exists()

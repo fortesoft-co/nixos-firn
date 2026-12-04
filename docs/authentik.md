@@ -19,6 +19,7 @@ services.firn.authentik = {
   };
   dashboard.tls = true;                 # https://auth.lan.example.com
   mfa.enforce = true;
+  users.firn_admin.passwordFile = "/run/secrets/firn-admin";
 };
 ```
 
@@ -44,11 +45,20 @@ environment file at boot. `AUTHENTIK_SECRET_KEY` is required:
 openssl rand -base64 60 > authentik-secret-key
 ```
 
-`bootstrap` seeds `akadmin` on the first start, so there is no `/setup`
-page to race. It is read only while no admin exists; afterwards akadmin is
-the break-glass account, not a daily one. `passwordHashFile` takes a hash
-(`ak hash_password`) instead of the password. `tokenFile` gives akadmin an
-API token for scripts.
+The admin you sign in as is `firn_admin`, which firn ships (see
+[What firn ships](#what-firn-ships)). It can sign in once
+`users.firn_admin.passwordFile` is set.
+
+`bootstrap` seeds Authentik's own `akadmin` on the first start, so there is
+no `/setup` page to race. It is read only while no admin exists. Without
+`passwordFile`, akadmin can't sign in; with it, akadmin is a spare
+superuser. `passwordHashFile` takes a hash (`ak hash_password`) instead of
+the password. `tokenFile` gives akadmin an API token for scripts.
+
+Locked out of `firn_admin`? Root on the server can always get back in:
+`firn-users unlock firn_admin` lifts a lock, and
+`ak create_recovery_key 1 firn_admin` prints a link that signs in once, to
+set a new password (and with MFA, a new second factor).
 
 The database is a local Postgres created for you (`database.create`). Its
 data is in `services.postgresql.dataDir`, which this module doesn't move:
@@ -186,9 +196,10 @@ know them: `uidNumber` for people (also their own group's), `gidNumber` for
 groups. They're kept in Authentik as attributes, which its LDAP outpost
 hands out.
 
-- **Declared people and groups have theirs in config**, from 20000-29999,
+- **Declared people and groups have theirs in config**, from 20000-28999,
   each once; the build error for a missing one names the next free one.
-  firn's own groups take the top: `members` 29999, `inviters` 29998.
+- **29000-29999 is for what firn and stratus ship**: `firn_admin` 29000,
+  `firn_members` 29001, `firn_inviters` 29002.
 - **Everyone else is given one** from 30000 up: when they join, or from
   `firn-users` within minutes.
 - **A number is never given twice**, even after its owner is deleted:
@@ -221,7 +232,7 @@ Accounts the system relies on rather than people: an admin account, or one a
 service signs in with.
 
 ```nix
-services.firn.authentik.users.monitor = {
+services.firn.authentik.users.backup-agent = {
   id = "2b4e8f1a-7c3d-4e9b-a1f0-5d6c7b8a9e0f";
   uidNumber = 20002;
   builtIn = true;
@@ -241,6 +252,26 @@ services.firn.authentik.users.monitor = {
 - Otherwise like a declared person: locks stay, deleting it is refused, and
   deleted another way it comes back with the same ID and its password.
 
+### What firn ships
+
+firn ships one account and two groups, with fixed names, IDs and numbers:
+
+| | Number | What it is |
+|---|---|---|
+| `firn_admin` | 29000 | The superuser, in `authentik Admins`. A built-in account: dormant until `passwordFile` is set |
+| `firn_members` | 29001 | Everyone who may sign in ([Joining](#joining-and-signing-in)) |
+| `firn_inviters` | 29002 | People who may invite |
+
+Set `passwordFile`, `usedBy`, `email` and `displayName` on `firn_admin`;
+the build fails if its ID, number, groups or kind change, `mkForce`
+included. The same goes for the groups' numbers and admin flag.
+
+Names starting with `firn` (any case, `firnadmin` and `firn-x` alike) are
+for what firn ships, and `stratus` for what [stratus](https://github.com/fortesoft-co/nixos-stratus)
+ships. Declaring one fails the build, the join form refuses one, and an
+account or group made in Authentik with one fails `firn-users.service`,
+naming it. New releases can add accounts without colliding with anyone's.
+
 ### Reserved usernames
 
 `reservedUsernames` holds names for accounts config will make later. An
@@ -259,25 +290,25 @@ Nothing is removed.
 services.firn.authentik = {
   groups.git-users.gidNumber = 20102;
   joining.offeredGroups = [ "git-users" ];   # what an invitation may give
-  users.alice.groups = [ "members" ];        # declared people who sign in
+  users.alice.groups = [ "firn_members" ];        # declared people who sign in
 };
 ```
 
-firn declares two groups, `members` and `inviters`.
+firn declares two groups, `firn_members` and `firn_inviters`.
 
 - **Only members sign in.** After the right password, anyone outside
-  `members` who isn't an Authentik admin is stopped, before MFA. Declared
-  people need `members` in their groups; the build warns about one who
-  doesn't. Taking someone out of `members` stops their sign-in without
+  `firn_members` who isn't an Authentik admin is stopped, before MFA. Declared
+  people need `firn_members` in their groups; the build warns about one who
+  doesn't. Taking someone out of `firn_members` stops their sign-in without
   locking the account.
 - **Invitations** (`joining.mode = "invite"`, the default). In the admin
   interface, *Directory → Invitations*: pick the `join` flow, optionally
   with fixed data `{"groups": ["git-users"]}`, and send the link. The person
   picks a username, name, email and password (at least
   `minPasswordLength` characters) and gets a permanent ID. They join
-  `members` and the invitation's groups. With MFA enforced they set up a
+  `firn_members` and the invitation's groups. With MFA enforced they set up a
   second factor before they're signed in. No email server needed.
-- **Who can invite.** Authentik admins, and people in `inviters`: the group
+- **Who can invite.** Authentik admins, and people in `firn_inviters`: the group
   gives the right to see, make and delete invitations and nothing else.
   firn sets that role's rights back if they're changed in Authentik.
 - **What an invitation can't do.** Give a group outside `offeredGroups`
@@ -344,7 +375,7 @@ People are under `ou=users,<baseDn>` as `cn=<username>`, groups under
 - **Search accounts look everyone up.** Built-in accounts, so their
   password is always the file's. They see every person and group, and are
   the only ones who can: the role `firn-ldap-search` is held by exactly
-  them, set back if changed in Authentik. They need no `members` and no
+  them, set back if changed in Authentik. They need no `firn_members` and no
   second factor.
 - **People in `groups` bind as themselves**, for apps that check a
   password over LDAP: members only, never someone disabled. They see only

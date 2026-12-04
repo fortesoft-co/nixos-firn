@@ -172,7 +172,7 @@ pkgs.testers.runNixOSTest {
         """)
         # Only members sign in at all.
         machine.wait_until_succeeds(
-            "curl -sf -H 'Authorization: Bearer test-api-token-0123456789' 'http://127.0.0.1:9000/api/v3/core/groups/?name=members'"
+            "curl -sf -H 'Authorization: Bearer test-api-token-0123456789' 'http://127.0.0.1:9000/api/v3/core/groups/?name=firn_members'"
             " | jq -r '.results[0].pk' | grep -v null > /tmp/members",
             timeout=300,
         )

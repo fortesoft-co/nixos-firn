@@ -58,7 +58,7 @@ let
     id = ids.bob;
     uidNumber = uids.bob;
     groups = [
-      "members"
+      "firn_members"
       "readers"
     ];
     initialPasswordFile = "/run/test-secrets/bob";
@@ -72,16 +72,29 @@ let
   };
   # Other people; the built-in accounts stay.
   with' = users: {
-    configuration.services.firn.authentik.users = lib.mkForce (users // builtIns);
+    configuration =
+      { config, ... }:
+      {
+        services.firn.authentik.users = lib.mkForce (users // builtIns // shippedUsers config);
+      };
   };
+  # What firn ships stays too: forcing the list replaces it.
+  shippedUsers =
+    config:
+    lib.mapAttrs (_: s: {
+      inherit (s) id uidNumber groups;
+      builtIn = true;
+    }) config.services.firn.authentik.shipped.users;
 
   # What the build refuses.
-  evalUsers =
-    users:
+  evalUsers = users: evalWith { services.firn.authentik.users = users; };
+  evalWith =
+    extra:
     (import "${pkgs.path}/nixos/lib/eval-config.nix" {
       system = pkgs.stdenv.hostPlatform.system;
       modules = [
         self.nixosModules.authentik
+        extra
         {
           system.stateVersion = "26.05";
           services.firn.authentik = {
@@ -89,16 +102,14 @@ let
             secrets.AUTHENTIK_SECRET_KEY = "/run/secrets/key";
             reservedUsernames = [ "alerts" ];
             groups.readers.gidNumber = 20101;
-            inherit users;
           };
         }
       ];
     }).config;
-  mentions =
-    s: users:
-    lib.any (lib.hasInfix s) (
-      map (a: a.message) (lib.filter (a: !a.assertion) (evalUsers users).assertions)
-    );
+  failing = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
+  mentions = s: users: lib.any (lib.hasInfix s) (failing (evalUsers users));
+  refuses = s: extra: lib.any (lib.hasInfix s) (failing (evalWith extra));
+  ak = settings: { services.firn.authentik = settings; };
 in
 assert mentions "passwordFile isn't set, but netdata signs in as monitor" {
   monitor = {
@@ -141,6 +152,73 @@ assert mentions "uid/gid numbers declared twice: 20101" {
   };
 };
 assert !(mentions "services.firn.authentik.users" builtIns);
+# What firn ships: names starting with firn (any case, any separator) are
+# its alone, and stratus's prefix once stratus reserves it.
+assert mentions "firnhaber starts with `firn`" {
+  firnhaber = {
+    id = ids.alice;
+    uidNumber = uids.alice;
+  };
+};
+assert mentions "FIRN-x starts with" {
+  FIRN-x = {
+    id = ids.alice;
+    uidNumber = uids.alice;
+  };
+};
+assert refuses "firn.team starts with" (ak { groups."firn.team".gidNumber = 20102; });
+assert refuses "stratus_x starts with `firn`, `stratus`" (
+  ak {
+    reservedPrefixes = [ "stratus" ];
+    users.stratus_x = {
+      id = ids.alice;
+      uidNumber = uids.alice;
+    };
+  }
+);
+# Their numbers are theirs too.
+assert mentions "29000-29999 are for accounts and groups firn and stratus ship; alice uses one" {
+  alice = {
+    id = ids.alice;
+    uidNumber = 29500;
+  };
+};
+# firn_admin's own values can't change, mkForce included; the rest can.
+assert refuses "firn_admin: uidNumber changed" (ak { users.firn_admin.uidNumber = lib.mkForce 20005; });
+assert refuses "firn_admin: id changed" (
+  ak { users.firn_admin.id = lib.mkForce "00000000-0000-4000-8000-000000000000"; }
+);
+assert refuses "firn_admin: groups changed" (ak { users.firn_admin.groups = [ "readers" ]; });
+assert refuses "firn_admin: builtIn changed" (ak { users.firn_admin.builtIn = lib.mkForce false; });
+assert refuses "firn_admin: the account itself (removed)" (ak { users = lib.mkForce { }; });
+assert refuses "firn_members: admin changed" (ak { groups.firn_members.admin = lib.mkForce true; });
+# Without mkForce, Nix itself refuses: two different values.
+assert !(builtins.tryEval (builtins.deepSeq (evalWith (ak { users.firn_admin.uidNumber = 20005; })).services.firn.authentik.users.firn_admin.uidNumber true)).success;
+assert refuses "firn_members: gidNumber changed" (ak { groups.firn_members.gidNumber = lib.mkForce 20200; });
+assert !(lib.any (lib.hasInfix "firn_admin") (failing (evalWith (ak {
+  users.firn_admin = {
+    passwordFile = "/run/secrets/admin";
+    email = "admin@example.com";
+    displayName = "Admin";
+  };
+}))));
+# What is shipped has a shape every app takes.
+assert refuses "shipped account firn_bad_name" (
+  ak {
+    shipped.users.firn_bad_name = {
+      id = ids.alice;
+      uidNumber = 29400;
+    };
+  }
+);
+assert refuses "shipped account firnplain" (
+  ak {
+    shipped.users.firnplain = {
+      id = ids.alice;
+      uidNumber = 29400;
+    };
+  }
+);
 pkgs.testers.runNixOSTest {
   name = "firn-authentik-users";
 
@@ -182,6 +260,7 @@ pkgs.testers.runNixOSTest {
           echo 'alice-initial-pw-1' > /run/test-secrets/alice
           echo 'bob-initial-pw-1' > /run/test-secrets/bob
           echo 'monitor-pw-1' > /run/test-secrets/monitor
+          echo 'firn-admin-pw-1' > /run/test-secrets/firn-admin
         '';
       };
       systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
@@ -206,7 +285,9 @@ pkgs.testers.runNixOSTest {
           };
           readers.gidNumber = 20101;
         };
-        users = { inherit alice bob; } // builtIns;
+        users = { inherit alice bob; } // builtIns // {
+          firn_admin.passwordFile = "/run/test-secrets/firn-admin";
+        };
         reservedUsernames = [ "alerts" ];
         oidcClients.notes = {
           clientSecretFile = "/run/test-secrets/notes";
@@ -226,10 +307,14 @@ pkgs.testers.runNixOSTest {
         };
         no-bob = with' { inherit alice; };
         nobody = with' { };
-        nobody-limited.configuration.services.firn.authentik = {
-          users = lib.mkForce builtIns;
-          maxUserRemovals = 1;
-        };
+        nobody-limited.configuration =
+          { config, ... }:
+          {
+            services.firn.authentik = {
+              users = lib.mkForce (builtIns // shippedUsers config);
+              maxUserRemovals = 1;
+            };
+          };
         ghost = with' {
           inherit alice bob;
           ghost = {
@@ -362,7 +447,7 @@ pkgs.testers.runNixOSTest {
         assert a["attributes"]["goauthentik.io/user/can-change-username"] is False, a
         assert a["attributes"]["goauthentik.io/user/can-change-email"] is False, a
         assert "goauthentik.io/user/can-change-email" not in b["attributes"], b
-        assert groups("alice") == ["ops", "readers"] and groups("bob") == ["members", "readers"]
+        assert groups("alice") == ["ops", "readers"] and groups("bob") == ["firn_members", "readers"]
         assert a["is_superuser"] and not b["is_superuser"], a
         assert group("ops")["is_superuser"] and not group("readers")["is_superuser"]
         assert password_ok("alice", "alice-initial-pw-1")
@@ -389,7 +474,7 @@ pkgs.testers.runNixOSTest {
       with subtest("uid and gid numbers: config's, and everyone else's given"):
         assert number("alice") == "20001" and number("monitor") == "20005", user("alice")
         assert number("readers", "group") == "20101" and number("ops", "group") == "20100"
-        assert number("members", "group") == "29999" and number("inviters", "group") == "29998"
+        assert number("firn_members", "group") == "29001" and number("firn_inviters", "group") == "29002"
         # Authentik's own: given from 30000, as text, each once.
         given = [number("akadmin"), number("authentik%20Admins", "group")]
         assert all(isinstance(n, str) and int(n) >= 30000 for n in given), given
@@ -487,6 +572,27 @@ pkgs.testers.runNixOSTest {
         call("DELETE", f"/core/users/{user('Alerts')['pk']}/")
         apply()
 
+      with subtest("what firn ships: firn_admin, the superuser, with fixed values"):
+        a = user("firn_admin")
+        assert a["attributes"]["upn"] == "4296200c-b0c5-4f88-8d7f-fae0cc437343" and number("firn_admin") == "29000", a
+        assert groups("firn_admin") == ["authentik Admins"] and a["is_superuser"], a
+        assert password_ok("firn_admin", "firn-admin-pw-1")
+        patch("firn_admin", name="someone else")
+        call("POST", f"/core/groups/{group('readers')['pk']}/add_user/", {"pk": a["pk"]})
+        apply()
+        assert groups("firn_admin") == ["authentik Admins"], groups("firn_admin")
+
+      with subtest("names starting with firn are firn's alone"):
+        add("Firnhaber")
+        out = apply(ok=False)
+        assert "user Firnhaber: names starting with firn" in out, out
+        call("DELETE", f"/core/users/{user('Firnhaber')['pk']}/")
+        call("POST", "/core/groups/", {"name": "firn-team"})
+        out = apply(ok=False)
+        assert "group firn-team: names starting with firn" in out, out
+        call("DELETE", f"/core/groups/{group('firn-team')['pk']}/")
+        apply()
+
       with subtest("roles given in Authentik are reported, once"):
         machine.succeed(
           "ak shell -c \"from authentik.rbac.models import Role; from authentik.core.models import User, Group;"
@@ -573,7 +679,7 @@ pkgs.testers.runNixOSTest {
         call("DELETE", f"/core/groups/{group('readers')['pk']}/")
         out = apply()
         assert "group readers: was deleted, recreated" in out, out
-        assert groups("bob") == ["members", "readers"] and groups("eve") == []
+        assert groups("bob") == ["firn_members", "readers"] and groups("eve") == []
 
       with subtest("an ID can't be given to a second person"):
         assert call("PATCH", f"/core/users/{user('eve')['pk']}/", {"attributes": {"upn": ids["bob"]}}, code=True) == "400"
@@ -614,7 +720,7 @@ pkgs.testers.runNixOSTest {
         out = apply()
         assert "recreated with the same ID and no password" in out, out
         b = user("bob")
-        assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["members", "readers"], b
+        assert b["attributes"]["upn"] == ids["bob"] and groups("bob") == ["firn_members", "readers"], b
         assert b["attributes"]["uidNumber"] == str(uids["bob"]), b
         assert not b["is_active"]
         machine.succeed("firn-users unlock bob")

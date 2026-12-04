@@ -30,6 +30,7 @@ let
         inherit (u) builtIn;
       }) cfg.users;
       reserved = cfg.reservedUsernames;
+      reservedPrefixes = map toLower cfg.reservedPrefixes;
       inherit (cfg) ownRoles;
       groups = mapAttrs (_: g: { inherit (g) admin gidNumber; }) cfg.groups;
       maxRemovals = cfg.maxUserRemovals;
@@ -40,12 +41,45 @@ let
 
   userValues = f: filter (v: v != null) (map f (attrValues cfg.users));
 
-  # uid and gid numbers: config pins from 20000-29999 (firn gives 30000 and
-  # up), one range for people and groups, since a person's own group has
-  # their number.
+  # uid and gid numbers: config pins from 20000-28999, what firn and stratus
+  # ship has 29000-29999, firn gives 30000 and up. One range for people and
+  # groups, since a person's own group has their number.
   pinned = userValues (u: u.uidNumber) ++ filter (n: n != null) (mapAttrsToList (_: g: g.gidNumber) cfg.groups);
-  nextFree = findFirst (n: !elem n pinned) null (range 20000 29999);
+  nextFree = findFirst (n: !elem n pinned) null (range 20000 28999);
   numberType = types.nullOr (types.ints.between 20000 59999);
+  isShippedNumber = n: n != null && n >= 29000 && n <= 29999;
+
+  # Names starting with a reserved prefix belong to firn and stratus: only
+  # what they ship may have one, so a new release never collides with
+  # anyone's account or group.
+  isReserved = name: any (p: hasPrefix (toLower p) (toLower name)) cfg.reservedPrefixes;
+  prefixList = concatMapStringsSep ", " (p: "`${p}`") cfg.reservedPrefixes;
+  shipped = cfg.shipped;
+  strangers = what: names: filter (n: isReserved n && !(shipped.${what} ? ${n})) names;
+
+  # What differs from what was shipped, per field.
+  userDrift =
+    name: s:
+    let
+      u = cfg.users.${name};
+    in
+    if !(cfg.users ? ${name}) then
+      [ "the account itself (removed)" ]
+    else
+      optional (u.id != s.id) "id"
+    ++ optional (u.uidNumber != s.uidNumber) "uidNumber"
+    ++ optional (sort lessThan (unique u.groups) != sort lessThan (unique s.groups)) "groups"
+    ++ optional (!u.builtIn) "builtIn"
+    ++ optional (u.initialPasswordFile != null) "initialPasswordFile";
+  groupDrift =
+    name: s:
+    let
+      g = cfg.groups.${name};
+    in
+    if !(cfg.groups ? ${name}) then
+      [ "the group itself (removed)" ]
+    else
+      optional (g.gidNumber != s.gidNumber) "gidNumber" ++ optional (g.admin != s.admin) "admin";
 
   usersCommand = pkgs.writeShellScriptBin "firn-users" ''
     export PATH=${makeBinPath [ pkgs.coreutils pkgs.gnused ]}:$PATH
@@ -84,7 +118,7 @@ in
               description = ''
                 The person's uid number, also their own group's gid: who owns
                 their files, on shares and wherever Authentik's LDAP is read.
-                Required, unique among people and groups, from 20000-29999
+                Required, unique among people and groups, from 20000-28999
                 (the build error names the next free one). Someone taken over
                 keeps the number they were given (30000 and up), as
                 `firn-users show` prints it. Never change it once files carry
@@ -177,7 +211,7 @@ in
             example = 20100;
             description = ''
               The group's gid number: which group owns files. Required,
-              unique among people and groups, from 20000-29999 (the build
+              unique among people and groups, from 20000-28999 (the build
               error names the next free one); a group taken over keeps the
               one it was given, as `firn-users show-group` prints it.
             '';
@@ -204,6 +238,54 @@ in
       '';
     };
 
+    reservedPrefixes = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      internal = true;
+      description = ''
+        Name prefixes only what firn and stratus ship may use, for people
+        and groups alike, compared without case: `firn`, plus `stratus`
+        with stratus.
+      '';
+    };
+
+    # Accounts and groups firn and stratus ship: put into users and groups,
+    # and checked at build to have exactly these values. Operators set only
+    # the rest (passwordFile, email, displayName).
+    shipped = {
+      users = mkOption {
+        internal = true;
+        default = { };
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              id = mkOption { type = types.str; };
+              uidNumber = mkOption { type = types.int; };
+              groups = mkOption {
+                type = types.listOf types.str;
+                default = [ ];
+              };
+            };
+          }
+        );
+      };
+      groups = mkOption {
+        internal = true;
+        default = { };
+        type = types.attrsOf (
+          types.submodule {
+            options = {
+              gidNumber = mkOption { type = types.int; };
+              admin = mkOption {
+                type = types.bool;
+                default = false;
+              };
+            };
+          }
+        );
+      };
+    };
+
     # Roles firn gives (joining's inviters), not reported as given in
     # Authentik.
     ownRoles = mkOption {
@@ -224,6 +306,65 @@ in
   };
 
   config = mkIf cfg.enable (mkMerge [
+    # ── What firn and stratus ship ──────────────────────────────────────────
+    {
+      services.firn.authentik.reservedPrefixes = [ "firn" ];
+
+      # The superuser. Dormant until it has a passwordFile; akadmin, from
+      # bootstrap, is separate.
+      services.firn.authentik.shipped.users.firn_admin = {
+        id = "4296200c-b0c5-4f88-8d7f-fae0cc437343";
+        uidNumber = 29000;
+        groups = [ "authentik Admins" ];
+      };
+
+      services.firn.authentik.users = mapAttrs (_: s: {
+        inherit (s) id uidNumber groups;
+        builtIn = true;
+      }) shipped.users;
+      services.firn.authentik.groups = mapAttrs (_: s: { inherit (s) gidNumber admin; }) shipped.groups;
+
+      assertions =
+        [
+          {
+            assertion = strangers "users" (attrNames cfg.users) == [ ];
+            message = "services.firn.authentik.users: ${concatStringsSep ", " (strangers "users" (attrNames cfg.users))} starts with ${prefixList}, which only accounts firn and stratus ship may use. Pick another username.";
+          }
+          {
+            assertion = strangers "groups" (attrNames cfg.groups) == [ ];
+            message = "services.firn.authentik.groups: ${concatStringsSep ", " (strangers "groups" (attrNames cfg.groups))} starts with ${prefixList}, which only groups firn and stratus ship may use. Pick another name.";
+          }
+          {
+            assertion = all (u: !isShippedNumber u.uidNumber) (attrValues (removeAttrs cfg.users (attrNames shipped.users)))
+              && all (g: !isShippedNumber g.gidNumber) (attrValues (removeAttrs cfg.groups (attrNames shipped.groups)));
+            message = "services.firn.authentik: uid/gid numbers 29000-29999 are for accounts and groups firn and stratus ship; ${
+              concatStringsSep ", " (
+                attrNames (filterAttrs (_: u: isShippedNumber u.uidNumber) (removeAttrs cfg.users (attrNames shipped.users)))
+                ++ attrNames (filterAttrs (_: g: isShippedNumber g.gidNumber) (removeAttrs cfg.groups (attrNames shipped.groups)))
+              )
+            } uses one. The next free number is ${toString nextFree}.";
+          }
+        ]
+        ++ mapAttrsToList (name: s: {
+          assertion = userDrift name s == [ ];
+          message = "services.firn.authentik.users.${name}: ${concatStringsSep ", " (userDrift name s)} changed, but ${name} is shipped with fixed values. Only passwordFile, usedBy, email and displayName are yours to set.";
+        }) shipped.users
+        ++ mapAttrsToList (name: s: {
+          assertion = groupDrift name s == [ ];
+          message = "services.firn.authentik.groups.${name}: ${concatStringsSep ", " (groupDrift name s)} changed, but ${name} is shipped with fixed values.";
+        }) shipped.groups
+        # Names every app takes: lowercase, a letter first, exactly one `_`
+        # (Pixelfed allows one separator, Gitea none doubled, WriteFreely
+        # aside). Groups may have more.
+        ++ mapAttrsToList (name: s: {
+          assertion = builtins.match "[a-z][a-z0-9]*_[a-z0-9]+" name != null && isReserved name && isShippedNumber s.uidNumber;
+          message = "shipped account ${name}: needs a reserved prefix, one `_`, lowercase letters and digits, and a number from 29000-29999.";
+        }) shipped.users
+        ++ mapAttrsToList (name: s: {
+          assertion = builtins.match "[a-z][a-z0-9]*(_[a-z0-9]+)+" name != null && isReserved name && isShippedNumber s.gidNumber;
+          message = "shipped group ${name}: needs a reserved prefix, lowercase letters, digits and single `_`, and a number from 29000-29999.";
+        }) shipped.groups;
+    }
     # ── People and groups ───────────────────────────────────────────────────
     {
       assertions =

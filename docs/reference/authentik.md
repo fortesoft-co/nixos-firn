@@ -19,7 +19,7 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [outposts](#outposts) | 4 | 1 |
 | [secrets](#secrets) | 7 | 1 |
 | [server](#server) | 13 | 1 |
-| [users](#users) | 15 | 3 |
+| [users](#users) | 20 | 3 |
 
 ## blueprints
 
@@ -223,18 +223,18 @@ Shortest password someone joining may choose.
 
 How people get an account, besides being declared in `users`:
 
-- `invite`: Authentik admins, and people in the group `inviters`,
+- `invite`: Authentik admins, and people in the group `firn_inviters`,
   create invitations in the admin interface (Directory → Invitations,
   flow `slug`) and send the link. Each works once, for at most
   `inviteDays`. Following it, the person picks a username, name,
-  email and password, gets a permanent ID, and joins `members` and the
+  email and password, gets a permanent ID, and joins `firn_members` and the
   invitation's groups (only from `offeredGroups`). With MFA enforced
   they set up a second factor right away.
 - `closed`: only admins add people. The join flow and every
   invitation are removed.
 
-Either way, only `members` and Authentik admins can sign in: a
-declared person needs `members` in their groups (the build warns
+Either way, only `firn_members` and Authentik admins can sign in: a
+declared person needs `firn_members` in their groups (the build warns
 about one who doesn't).
 
 - Type: one of "closed", "invite"
@@ -242,14 +242,14 @@ about one who doesn't).
 
 ### `joining.notMemberMessage`
 
-Shown to someone outside `members` who signs in with the right password.
+Shown to someone outside `firn_members` who signs in with the right password.
 
 - Type: string
 - Default: `"This account can't sign in yet. Ask an admin to let you in."`
 
 ### `joining.offeredGroups`
 
-Groups an invitation may give, besides `members`: its fixed data
+Groups an invitation may give, besides `firn_members`: its fixed data
 `{"groups": ["git-users"]}`. Each must be declared in `groups`, and
 none may be an admin group. An invitation giving any other group, or
 setting anything but `username`, `name`, `email` and `groups`, is
@@ -308,7 +308,7 @@ and hosts that only speak LDAP. Everyone appears with their uid number
 
 Declared groups whose members may bind as themselves, with their own
 password (and, with `mfa.enforce`, their authenticator code after a
-`;`: `password;123456`). Only `members` and admins get through,
+`;`: `password;123456`). Only `firn_members` and admins get through,
 and someone with only a passkey can't. Empty: nobody binds as
 themselves, which is all an app that only looks people up needs.
 
@@ -334,7 +334,7 @@ bind sends the password unencrypted.
 
 Built-in accounts (`users.<name>.builtIn`) that bind to look up
 everyone: apps and hosts reading people and groups. They see every
-person and group, need no `members` and no second factor, and are
+person and group, need no `firn_members` and no second factor, and are
 the only accounts with that right (the role `firn-ldap-search`,
 set back if changed in Authentik). With `mfa.enforce`, their
 password must not contain `;`.
@@ -764,7 +764,7 @@ Whether members are Authentik admins.
 ### `groups.<name>.gidNumber`
 
 The group's gid number: which group owns files. Required,
-unique among people and groups, from 20000-29999 (the build
+unique among people and groups, from 20000-28999 (the build
 error names the next free one); a group taken over keeps the
 one it was given, as `firn-users show-group` prints it.
 
@@ -796,6 +796,28 @@ declared in `users`.
     "alerts"
   ]
   ```
+
+### `shipped.groups.<name>.admin`
+
+- Type: boolean
+- Default: `false`
+
+### `shipped.groups.<name>.gidNumber`
+
+- Type: signed integer
+
+### `shipped.users.<name>.groups`
+
+- Type: list of string
+- Default: `[ ]`
+
+### `shipped.users.<name>.id`
+
+- Type: string
+
+### `shipped.users.<name>.uidNumber`
+
+- Type: signed integer
 
 ### `users`
 
@@ -876,7 +898,7 @@ in as it.
 
 The person's uid number, also their own group's gid: who owns
 their files, on shares and wherever Authentik's LDAP is read.
-Required, unique among people and groups, from 20000-29999
+Required, unique among people and groups, from 20000-28999
 (the build error names the next free one). Someone taken over
 keeps the number they were given (30000 and up), as
 `firn-users show` prints it. Never change it once files carry

@@ -133,7 +133,7 @@ pkgs.testers.runNixOSTest {
             id = ids.alice;
             uidNumber = 20001;
             groups = [
-              "members"
+              "firn_members"
               "files"
             ];
             initialPasswordFile = "/run/test-secrets/alice";
@@ -142,7 +142,7 @@ pkgs.testers.runNixOSTest {
           bob = {
             id = ids.bob;
             uidNumber = 20002;
-            groups = [ "members" ];
+            groups = [ "firn_members" ];
             initialPasswordFile = "/run/test-secrets/bob";
           };
           # In the LDAP group, not a member.
@@ -157,7 +157,7 @@ pkgs.testers.runNixOSTest {
             id = ids.dave;
             uidNumber = 20004;
             groups = [
-              "members"
+              "firn_members"
               "files"
             ];
             initialPasswordFile = "/run/test-secrets/dave";

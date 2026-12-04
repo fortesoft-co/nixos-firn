@@ -52,6 +52,7 @@ with open(os.environ["FIRN_USERS"]) as f:
 wanted = cfg["users"]
 wanted_groups = cfg["groups"]
 reserved = {name.lower() for name in cfg["reserved"]}
+prefixes = tuple(cfg["reservedPrefixes"])
 by_id = {u["id"]: name for name, u in wanted.items()}
 problems = []
 
@@ -643,7 +644,8 @@ def give_ids():
 
 
 def reserved_names():
-    """Names held for accounts that don't exist yet: nobody else may have them."""
+    """Names held for accounts that don't exist yet, and names with a prefix
+    only what firn and stratus ship may use: nobody else may have them."""
     owned = {p.uuid for p in people_rows().values()}
     for user in User.objects.exclude(uuid__in=owned):
         if user.username.lower() in reserved:
@@ -651,6 +653,18 @@ def reserved_names():
                 f"user {user.username}: the username is reserved (reservedUsernames), for an account config"
                 " will make. Rename this one in Authentik."
             )
+        elif prefixes and user.username.lower().startswith(prefixes):
+            problem(
+                f"user {user.username}: names starting with {', '.join(prefixes)} are for accounts firn and"
+                " stratus ship. Rename this one in Authentik."
+            )
+    if prefixes:
+        for group in Group.objects.exclude(name__in=list(wanted_groups)):
+            if group.name.lower().startswith(prefixes):
+                problem(
+                    f"group {group.name}: names starting with {', '.join(prefixes)} are for groups firn and"
+                    " stratus ship. Rename this one in Authentik."
+                )
 
 
 def rights():

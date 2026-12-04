@@ -26,8 +26,8 @@ let
   on = cfg.enable;
   invite = jn.mode == "invite";
 
-  members = "members";
-  inviters = "inviters";
+  members = "firn_members";
+  inviters = "firn_inviters";
   roleName = "firn-inviters";
   prefix = "firn-join";
 
@@ -50,6 +50,7 @@ let
   heldSettings = {
     inherit (jn) heldNamesDir;
     held = map toLower (attrNames cfg.users ++ cfg.reservedUsernames);
+    reservedPrefixes = map toLower cfg.reservedPrefixes;
     heldEmails = map toLower (filter (e: e != null) (mapAttrsToList (_: u: u.email) cfg.users));
   };
 
@@ -227,18 +228,18 @@ in
       description = ''
         How people get an account, besides being declared in `users`:
 
-        - `invite`: Authentik admins, and people in the group `inviters`,
+        - `invite`: Authentik admins, and people in the group `firn_inviters`,
           create invitations in the admin interface (Directory → Invitations,
           flow `slug`) and send the link. Each works once, for at most
           `inviteDays`. Following it, the person picks a username, name,
-          email and password, gets a permanent ID, and joins `members` and the
+          email and password, gets a permanent ID, and joins `firn_members` and the
           invitation's groups (only from `offeredGroups`). With MFA enforced
           they set up a second factor right away.
         - `closed`: only admins add people. The join flow and every
           invitation are removed.
 
-        Either way, only `members` and Authentik admins can sign in: a
-        declared person needs `members` in their groups (the build warns
+        Either way, only `firn_members` and Authentik admins can sign in: a
+        declared person needs `firn_members` in their groups (the build warns
         about one who doesn't).
       '';
     };
@@ -248,7 +249,7 @@ in
       default = [ ];
       example = [ "git-users" ];
       description = ''
-        Groups an invitation may give, besides `members`: its fixed data
+        Groups an invitation may give, besides `firn_members`: its fixed data
         `{"groups": ["git-users"]}`. Each must be declared in `groups`, and
         none may be an admin group. An invitation giving any other group, or
         setting anything but `username`, `name`, `email` and `groups`, is
@@ -301,15 +302,14 @@ in
     notMemberMessage = mkOption {
       type = types.str;
       default = "This account can't sign in yet. Ask an admin to let you in.";
-      description = "Shown to someone outside `members` who signs in with the right password.";
+      description = "Shown to someone outside `firn_members` who signs in with the right password.";
     };
   };
 
   config = mkIf on (mkMerge [
     {
-      # The top of the range config picks from, out of the way.
-      services.firn.authentik.groups.${members}.gidNumber = mkDefault 29999;
-      services.firn.authentik.groups.${inviters}.gidNumber = mkDefault 29998;
+      services.firn.authentik.shipped.groups.${members}.gidNumber = 29001;
+      services.firn.authentik.shipped.groups.${inviters}.gidNumber = 29002;
       services.firn.authentik.ownRoles = [ roleName ];
       services.firn.authentik.generatedBlueprints."firn-joining.yaml" = joiningBlueprint;
 

@@ -138,7 +138,7 @@ in
         uidNumber = 20001;                 # who owns her files
         email = "alice@example.com";
         displayName = "Alice";
-        groups = [ "members" "admins" "family" "wiki-users" ];
+        groups = [ "firn_members" "admins" "family" "wiki-users" ];
         initialPasswordFile = secret "alice-initial";
       };
       bob = {
@@ -146,7 +146,7 @@ in
         uidNumber = 20002;
         email = "bob@example.com";
         displayName = "Bob";
-        groups = [ "members" "family" ];
+        groups = [ "firn_members" "family" ];
         initialPasswordFile = secret "bob-initial";
       };
     };
@@ -161,9 +161,10 @@ in
 }
 ```
 
-`members` isn't declared above: firn declares it, and only its members sign
+`firn_members` isn't declared above: firn declares it, and only its members sign
 in. Alice is in `admins`, so she manages people in Authentik's admin
-interface with her own account, and akadmin stays the break-glass one.
+interface with her own account. `firn_admin`, the superuser firn ships,
+stays dormant here (no `passwordFile`), and akadmin is the spare.
 
 ## apps.nix: the apps
 
@@ -270,7 +271,7 @@ Change password*); config never resets it.
 
 **Someone new.** In Authentik's admin UI, *Directory → Invitations →
 Create*, flow `join`, fixed data `{"groups": ["family"]}`. Send the link.
-They choose a username and password, land in `members` and `family`, and
+They choose a username and password, land in `firn_members` and `family`, and
 set up MFA before they're signed in.
 
 **Wiki access.** For someone who joined: add or remove them from
