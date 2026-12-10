@@ -4,7 +4,8 @@
 # (public = true) also get an ingress entry on the host's Cloudflare tunnel,
 # into nginx over HTTPS;
 # realIp takes the client address from the tunnel's header, believed from
-# loopback only.
+# loopback only. rateLimit slows each client address down (limit_req) at a
+# named level per vhost or path; the LAN and loopback aren't counted.
 #
 # Centralizes nginx enable + recommended settings + ACME, and provides
 # services.firn.web.vhosts — a server_name → { host, port, scheme?, extraLocations?,
@@ -82,6 +83,52 @@ let
       extraConfig = concatStringsSep "\n" parts;
     };
 
+  # Rate limits: one limit_req zone per level, keyed on the client's
+  # address (after realIp), or on nothing for exempt addresses, which nginx
+  # then doesn't count. Over a limit is 429; a burst is served at once.
+  rl = cfg.rateLimit;
+  limitReq =
+    level:
+    "limit_req zone=firn_${level} burst=${toString rl.levels.${level}.burst} nodelay;";
+  withLimit =
+    level: loc:
+    loc
+    // {
+      extraConfig = concatStringsSep "\n" (
+        filter (x: x != "") [
+          (loc.extraConfig or "")
+          (limitReq level)
+        ]
+      );
+    };
+  rateLimitHttpConfig = ''
+    geo $firn_rate_limit_exempt {
+      default 0;
+    ${concatMapStrings (a: "  ${a} 1;\n") rl.exempt}}
+    map $firn_rate_limit_exempt $firn_rate_limit_key {
+      1 "";
+      default $binary_remote_addr;
+    }
+    ${concatStrings (
+      mapAttrsToList (
+        name: l: "limit_req_zone $firn_rate_limit_key zone=firn_${name}:10m rate=${l.rate};\n"
+      ) rl.levels
+    )}limit_conn_zone $firn_rate_limit_key zone=firn_connections:10m;
+  '';
+  # In the server block: what its locations inherit unless they set their
+  # own limit_req (a path's level).
+  rateLimitServerConfig =
+    v:
+    optionalString rl.enable (
+      "limit_req_status 429;\nlimit_conn_status 429;\n"
+      + optionalString (v.rateLimit.level != null) "${limitReq v.rateLimit.level}\n"
+      + optionalString (rl.connections != null) "limit_conn firn_connections ${toString rl.connections};\n"
+    );
+  # Every level a vhost or path names, for the assertion.
+  usedLevels = concatMap (
+    v: optional (v.rateLimit.level != null) v.rateLimit.level ++ attrValues v.rateLimit.paths
+  ) (attrValues cfg.vhosts);
+
 in
 {
   imports = [
@@ -100,11 +147,25 @@ in
         # The client's address from the tunnel's header, believed only from
         # the tunnel's side (loopback by default): a LAN client sending the
         # header keeps its own address. $remote_addr then carries it, so
-        # logs and the X-Real-IP / X-Forwarded-For sent to backends do too.
-        appendHttpConfig = optionalString (cfg.realIp.header != null) (
-          concatMapStrings (p: "set_real_ip_from ${p};\n") cfg.realIp.trustedProxies
-          + "real_ip_header ${cfg.realIp.header};\n"
-        );
+        # logs and the X-Real-IP / X-Forwarded-For sent to backends do too,
+        # and the rate limits count it.
+        appendHttpConfig =
+          optionalString (cfg.realIp.header != null) (
+            concatMapStrings (p: "set_real_ip_from ${p};\n") cfg.realIp.trustedProxies
+            + "real_ip_header ${cfg.realIp.header};\n"
+          )
+          + optionalString rl.enable rateLimitHttpConfig;
+      };
+
+      services.firn.web.rateLimit.levels = {
+        default = {
+          rate = mkDefault "20r/s";
+          burst = mkDefault 200;
+        };
+        strict = {
+          rate = mkDefault "30r/m";
+          burst = mkDefault 20;
+        };
       };
 
             # One virtualHost per registered vhost on the shared subdomain port 80
@@ -125,16 +186,23 @@ in
             { addr = "0.0.0.0"; port = 80; }
             { addr = "0.0.0.0"; port = 443; ssl = true; }
           ] else [ { addr = "0.0.0.0"; port = 80; } ];
+          locations = { "/" = rootLocation v; } // v.extraLocations;
+          # A path's own level: its own location, or the limit added to
+          # the extraLocations entry of the same key.
+          limitedPaths = optionalAttrs rl.enable (
+            mapAttrs (path: level: withLimit level (locations.${path} or (rootLocation v))) v.rateLimit.paths
+          );
+          extraConfig = rateLimitServerConfig v + v.extraConfig;
         in
         ({
           inherit listen;
-          locations = { "/" = rootLocation v; } // v.extraLocations;
+          locations = locations // limitedPaths;
         }
         // optionalAttrs v.tls {
           useACMEHost = certName name;
           forceSSL = true;
         }
-        // optionalAttrs (v.extraConfig != "") { extraConfig = v.extraConfig; }
+        // optionalAttrs (extraConfig != "") { inherit extraConfig; }
         // optionalAttrs (v.basicAuthFile != null) {
           inherit (v) basicAuthFile;
         })
@@ -203,6 +271,16 @@ in
           message = "services.firn.web: public vhosts need tls (the tunnel reaches them over HTTPS): ${
             concatStringsSep ", " (attrNames (filterAttrs (_: v: !v.tls) publicVhosts))
           }.";
+        }
+        {
+          assertion = all (l: rl.levels ? ${l}) usedLevels;
+          message = "services.firn.web: vhosts name rate limit levels that services.firn.web.rateLimit.levels doesn't have: ${
+            concatStringsSep ", " (unique (filter (l: !(rl.levels ? ${l})) usedLevels))
+          }.";
+        }
+        {
+          assertion = all (n: builtins.match "[A-Za-z0-9_]+" n != null) (attrNames rl.levels);
+          message = "services.firn.web.rateLimit.levels: names take letters, digits and _ (they name nginx zones).";
         }
         {
           assertion = !haveTlsVhosts || cfg.acme.dnsCredentials != { };

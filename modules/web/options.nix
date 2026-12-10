@@ -97,6 +97,92 @@ in
       description = "Where nginx learns the client's address behind a tunnel.";
     };
 
+    # ── Rate limits, per client address ──────────────────────────────────────
+    rateLimit = mkOption {
+      type = types.submodule {
+        options = {
+          enable = mkOption {
+            type = types.bool;
+            default = true;
+            description = ''
+              Limit how fast each client address may send requests to the
+              vhosts (nginx limit_req, keyed on the address `realIp` finds),
+              and how many it may have open at once. Requests over a limit
+              get 429. Clients are slowed down, never blocked: the count
+              forgets them as they slow down.
+            '';
+          };
+          levels = mkOption {
+            type = types.attrsOf (
+              types.submodule {
+                options = {
+                  rate = mkOption {
+                    type = types.strMatching "[1-9][0-9]*r/[sm]";
+                    example = "20r/s";
+                    description = ''
+                      Sustained requests per client address, per second
+                      (r/s) or minute (r/m).
+                    '';
+                  };
+                  burst = mkOption {
+                    type = types.ints.unsigned;
+                    example = 200;
+                    description = ''
+                      Requests a client may send at once above `rate`
+                      (a page and its assets), served without delay. The
+                      allowance refills at `rate`.
+                    '';
+                  };
+                };
+              }
+            );
+            default = { };
+            defaultText = literalExpression ''
+              {
+                default = { rate = "20r/s"; burst = 200; };
+                strict = { rate = "30r/m"; burst = 20; };
+              }
+            '';
+            description = ''
+              Named limits that vhosts and paths pick from. `default`
+              (20r/s, burst 200) is loose enough for an app's pages and
+              their assets; `strict` (30r/m, burst 20) is for sign-in and
+              other paths worth guessing at. Both can be changed, and more
+              added.
+            '';
+          };
+          exempt = mkOption {
+            type = types.listOf types.str;
+            default = [
+              "127.0.0.0/8"
+              "::1"
+              "10.0.0.0/8"
+              "172.16.0.0/12"
+              "192.168.0.0/16"
+              "fc00::/7"
+            ];
+            description = ''
+              Addresses (or CIDR ranges) never limited: loopback and the
+              private ranges by default, so the LAN and services on the
+              host aren't counted. Through a tunnel, the address is the
+              client's (`realIp`); with `realIp.header` null, every tunnel
+              request comes from loopback and so isn't limited.
+            '';
+          };
+          connections = mkOption {
+            type = types.nullOr types.ints.positive;
+            default = 256;
+            description = ''
+              Requests one client address may have open at once, per
+              vhost (over HTTP/2, each request counts). null = no limit.
+            '';
+          };
+        };
+      };
+      default = { };
+      description = "Request rate limits per client address.";
+    };
+
     vhosts = mkOption {
       type = types.attrsOf (
         types.submodule ({ config, ... }: {
@@ -202,6 +288,39 @@ in
                 would otherwise prevent WebSocket upgrades. Set to true for
                 apps that use WebSockets (e.g. chat, live dashboards).
               '';
+            };
+
+            rateLimit = mkOption {
+              type = types.submodule {
+                options = {
+                  level = mkOption {
+                    type = types.nullOr types.str;
+                    default = "default";
+                    description = ''
+                      The `services.firn.web.rateLimit.levels` entry for the
+                      whole vhost. null = no rate limit (the connection
+                      limit still applies).
+                    '';
+                  };
+                  paths = mkOption {
+                    type = types.attrsOf types.str;
+                    default = { };
+                    example = {
+                      "/login" = "strict";
+                      "= /api/token" = "strict";
+                    };
+                    description = ''
+                      Other levels for some paths, keyed by nginx location
+                      (a prefix, or "= /exact"). Each gets a location
+                      proxying like "/", login gate included; a key that is
+                      also in `extraLocations` gets the limit added to that
+                      location instead. A path's level replaces the vhost's.
+                    '';
+                  };
+                };
+              };
+              default = { };
+              description = "Which rate limit applies to this vhost, and to which of its paths.";
             };
 
             public = mkOption {

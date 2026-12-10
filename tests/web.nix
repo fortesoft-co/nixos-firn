@@ -1,6 +1,7 @@
 # services.firn.web: a public vhost (local answer, tunnel ingress into
 # nginx) and the client's address behind the tunnel: believed from the
-# tunnel's side (loopback), ignored from anyone else. There is no network
+# tunnel's side (loopback), ignored from anyone else; rate limits per
+# client address, by vhost and path, the LAN exempt. There is no network
 # for ACME here; nginx serves the placeholder self-signed certificates
 # NixOS creates before the first order.
 { pkgs, self }:
@@ -61,6 +62,27 @@ pkgs.testers.runNixOSTest {
         vhosts."app.example.com" = {
           port = 8000;
           public = true;
+          rateLimit.paths."/login" = "strict";
+        };
+        # A level of its own for the whole vhost, and a path let off it.
+        vhosts."busy.lan.example.com" = {
+          port = 8000;
+          tls = true;
+          rateLimit = {
+            level = "tight";
+            paths."/open" = "default";
+          };
+        };
+        # Small enough to reach in a test: 1 request, then the burst.
+        rateLimit.levels = {
+          strict = {
+            rate = "1r/m";
+            burst = 2;
+          };
+          tight = {
+            rate = "1r/m";
+            burst = 3;
+          };
         };
         vhosts."lan-only.lan.example.com" = {
           port = 8000;
@@ -144,6 +166,34 @@ pkgs.testers.runNixOSTest {
               r = get(client, name, "CF-Connecting-IP: 203.0.113.9")
               assert r["real_ip"] == client_ip, r
               assert r["forwarded_for"].split(",")[-1].strip() == client_ip, r
+
+      def status(machine, name, path, *headers):
+          h = " ".join(f"-H '{x}'" for x in headers)
+          ip = "127.0.0.1" if machine is server else "${serverIp}"
+          return machine.succeed(
+              f"curl -sk -o /dev/null -w '%{{http_code}}' --resolve {name}:443:{ip} {h} https://{name}{path}"
+          )
+
+      with subtest("a strict path slows a tunnel client down, alone"):
+          a = "CF-Connecting-IP: 203.0.113.20"
+          codes = [status(server, "app.example.com", "/login", a) for _ in range(4)]
+          assert codes == ["200", "200", "200", "429"], codes
+          # The rest of the vhost is on its own, looser count.
+          assert status(server, "app.example.com", "/", a) == "200"
+          # Another address has its own count.
+          b = "CF-Connecting-IP: 203.0.113.21"
+          assert status(server, "app.example.com", "/login", b) == "200"
+          server.succeed("journalctl -u nginx | grep -q 'limiting requests.*client: 203.0.113.20'")
+
+      with subtest("a vhost's level, and a path let off it"):
+          c = "CF-Connecting-IP: 203.0.113.30"
+          codes = [status(server, "busy.lan.example.com", "/x", c) for _ in range(5)]
+          assert codes == ["200"] * 4 + ["429"], codes
+          assert status(server, "busy.lan.example.com", "/open", c) == "200"
+
+      with subtest("the LAN isn't counted"):
+          codes = {status(client, "app.example.com", "/login") for _ in range(10)}
+          assert codes == {"200"}, codes
 
       with subtest("public implies TLS: plain http redirects"):
           out = client.succeed(

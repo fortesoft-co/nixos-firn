@@ -6,7 +6,7 @@ Every option under `services.firn.web`, grouped by the file that declares it, wi
 
 | File | Options | Units and commands |
 |---|---|---|
-| [options](#options) | 20 | 0 |
+| [options](#options) | 30 | 0 |
 
 ## options
 
@@ -67,6 +67,89 @@ the module owns the shared HTTP(S) ports.
 
 - Type: boolean
 - Default: `true`
+
+### `rateLimit`
+
+Request rate limits per client address.
+
+- Type: submodule
+- Default: `{ }`
+
+### `rateLimit.connections`
+
+Requests one client address may have open at once, per
+vhost (over HTTP/2, each request counts). null = no limit.
+
+- Type: null or (positive integer, meaning >0)
+- Default: `256`
+
+### `rateLimit.enable`
+
+Limit how fast each client address may send requests to the
+vhosts (nginx limit_req, keyed on the address `realIp` finds),
+and how many it may have open at once. Requests over a limit
+get 429. Clients are slowed down, never blocked: the count
+forgets them as they slow down.
+
+- Type: boolean
+- Default: `true`
+
+### `rateLimit.exempt`
+
+Addresses (or CIDR ranges) never limited: loopback and the
+private ranges by default, so the LAN and services on the
+host aren't counted. Through a tunnel, the address is the
+client's (`realIp`); with `realIp.header` null, every tunnel
+request comes from loopback and so isn't limited.
+
+- Type: list of string
+- Default:
+
+  ```nix
+  [
+    "127.0.0.0/8"
+    "::1"
+    "10.0.0.0/8"
+    "172.16.0.0/12"
+    "192.168.0.0/16"
+    "fc00::/7"
+  ]
+  ```
+
+### `rateLimit.levels`
+
+Named limits that vhosts and paths pick from. `default`
+(20r/s, burst 200) is loose enough for an app's pages and
+their assets; `strict` (30r/m, burst 20) is for sign-in and
+other paths worth guessing at. Both can be changed, and more
+added.
+
+- Type: attribute set of (submodule)
+- Default:
+
+  ```nix
+  {
+    default = { rate = "20r/s"; burst = 200; };
+    strict = { rate = "30r/m"; burst = 20; };
+  }
+  ```
+
+### `rateLimit.levels.<name>.burst`
+
+Requests a client may send at once above `rate`
+(a page and its assets), served without delay. The
+allowance refills at `rate`.
+
+- Type: unsigned integer, meaning >=0
+- Example: `200`
+
+### `rateLimit.levels.<name>.rate`
+
+Sustained requests per client address, per second
+(r/s) or minute (r/m).
+
+- Type: string matching the pattern [1-9][0-9]*r/[sm]
+- Example: `"20r/s"`
 
 ### `realIp`
 
@@ -206,6 +289,41 @@ that doesn't have one (services.firn.authentik.apps).
 
 - Type: boolean
 - Default: `false`
+
+### `vhosts.<name>.rateLimit`
+
+Which rate limit applies to this vhost, and to which of its paths.
+
+- Type: submodule
+- Default: `{ }`
+
+### `vhosts.<name>.rateLimit.level`
+
+The `services.firn.web.rateLimit.levels` entry for the
+whole vhost. null = no rate limit (the connection
+limit still applies).
+
+- Type: null or string
+- Default: `"default"`
+
+### `vhosts.<name>.rateLimit.paths`
+
+Other levels for some paths, keyed by nginx location
+(a prefix, or "= /exact"). Each gets a location
+proxying like "/", login gate included; a key that is
+also in `extraLocations` gets the limit added to that
+location instead. A path's level replaces the vhost's.
+
+- Type: attribute set of string
+- Default: `{ }`
+- Example:
+
+  ```nix
+  {
+    "/login" = "strict";
+    "= /api/token" = "strict";
+  }
+  ```
 
 ### `vhosts.<name>.rootExtraConfig`
 

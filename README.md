@@ -87,7 +87,7 @@ or a file you put there yourself.
 | Module | Options | What it does | With the others on the host |
 |---|---|---|---|
 | [`dns`](docs/dns.md) | `services.firn.dns` | dnsmasq for the internal zone, extra local records, upstream forwarding | Other modules derive their default names from the zone (`auth.lan.example.com`) |
-| [`web`](docs/web.md) | `services.firn.web` | nginx vhost registry, ACME DNS-01 certificates, public sites through the tunnel, real client IPs, firewall | Admin UIs and forward-auth gates register themselves here |
+| [`web`](docs/web.md) | `services.firn.web` | nginx vhost registry, ACME DNS-01 certificates, public sites through the tunnel, real client IPs, rate limits, firewall | Admin UIs and forward-auth gates register themselves here |
 | [`authentik`](docs/authentik.md) | `services.firn.authentik` | Authentik server, worker and outposts; declared people and groups, OIDC clients, forward-auth apps, LDAP, MFA, invitations, public login | Registers its vhosts, adds tunnel ingress |
 | [`appAccess`](docs/app-access.md) | `services.firn.appAccess` | Apps' own accounts follow who may use them: blocks people outside the app's groups or disabled, keeps the names apps hold from newcomers | Reads who is in which group from Authentik; one unit per app, reached through a small adapter |
 | [`alerts`](docs/alerts.md) | `services.firn.alerts` | A message when a unit fails and when it recovers, once per streak, through Apprise (ntfy, Matrix, email, …) or a command | Watches the stack's own units, or every service |
@@ -198,7 +198,7 @@ in nixos-firn.
   apps, from the secrets to day-to-day operations.
 - **[dns](docs/dns.md)**: the internal zone, local records, why a domain
   you own.
-- **[web](docs/web.md)**: vhosts, certificates, public sites, the client's address, shaping a vhost.
+- **[web](docs/web.md)**: vhosts, certificates, public sites, the client's address, rate limits, shaping a vhost.
 - **[tunnel](docs/tunnel.md)**: the provider behind your domain, and its
   credentials.
 - **[authentik](docs/authentik.md)**: OIDC clients, forward auth, declared
@@ -232,6 +232,7 @@ nix flake check
 | `authentik-oidc` | OIDC clients get the declared IDs, redirect URIs, grants, group bindings and secrets; discovery is served; no secret in the store or the process table |
 | `alerts` | A failing unit sends one alert, with its journal lines, through Apprise and a command; failing again sends nothing; the first success says it recovered; scope `firn` leaves other units alone and `all` watches every one, early-boot oneshots included without restarting them; an undelivered alert is retried; alert units never alert about themselves; the Apprise URLs are on no command line and in no journal |
 | `dns` | Names are answered whether public or not, exactly, and nothing under them; everything else goes to the host's own DNS servers; LAN and VPN clients may ask, the internet may not, under iptables and nftables and beside systemd-resolved; without a firewall, only own subnets; the host finds its names with dnsmasq down; `tunnelConfig` fills in certificates and tunnel, and refuses half a setup |
+| `web` | A public name is answered locally and gets a tunnel ingress; the client's address is believed only from the tunnel's side; a client over a rate limit gets 429, per address, by vhost and path, while the LAN isn't counted; public implies TLS |
 | `docs` | Every option of every module is in its page under `docs/` or its generated reference; `docs/reference/` is up to date; every link and heading anchor in the docs resolves (no VM) |
 | `authentik-public` | The public name resolves locally; the admin interface is refused through the tunnel only; the local name redirects; logins without a second factor are sent to enrollment |
 

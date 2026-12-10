@@ -92,6 +92,40 @@ Backends that act on the address (rate limits, login throttling, audit
 logs) read those headers only from a proxy they trust: tell them nginx on
 loopback is one.
 
+## Rate limits
+
+nginx counts requests per client address (the one [above](#the-clients-address))
+and slows down anyone over a limit: past the allowance they get `429 Too
+Many Requests`, and the count forgets them as they slow down. Nobody is
+blocked. Loopback and the private ranges aren't counted (`rateLimit.exempt`),
+so the LAN and services on the host are never limited.
+
+Each vhost picks a level, `default` unless set; a path can pick another:
+
+```nix
+services.firn.web.vhosts."wiki.example.com" = {
+  port = 3000;
+  public = true;
+  rateLimit.paths."/login" = "strict";     # guessable: slow down guessers
+};
+```
+
+| Level | Rate | Burst | For |
+|---|---|---|---|
+| `default` | 20 per second | 200 | An app's pages and their assets. |
+| `strict` | 30 per minute | 20 | Sign-in and other paths worth guessing at. |
+
+The burst is what a client may send at once (a page loading its assets);
+it refills at the rate. Levels can be changed and new ones added in
+`rateLimit.levels`; `rateLimit.level = null` takes a vhost off them.
+Separately, one address may have at most `rateLimit.connections` requests
+open at once per vhost. Throttling shows in nginx's log as "limiting
+requests".
+
+Behind a tunnel, the limits need the client's address: with
+`realIp.header` null, every tunnel request comes from loopback, which is
+exempt, so nothing through the tunnel is limited.
+
 ## Shaping a vhost
 
 The root location (`/`) belongs to this module. Everything else goes
@@ -132,6 +166,13 @@ web knows no app. Glue for a specific app goes in that app's module.
 | `realIp` | `{ }` | Where nginx learns the client's address behind a tunnel. |
 | `realIp.header` | the [provider](tunnel.md)'s, `CF-Connecting-IP` | Header with the client's address; `null` turns it off. |
 | `realIp.trustedProxies` | `[ "127.0.0.1" "::1" ]` | Where the header is believed from. |
+| `rateLimit` | `{ }` | Request rate limits per client address. |
+| `rateLimit.enable` | `true` | Limit requests per client address. |
+| `rateLimit.levels` | `default`, `strict` | Named limits: `rate` (`"20r/s"`, `"30r/m"`) and `burst`. |
+| `rateLimit.levels.<name>.rate` | required | Sustained requests per second (`r/s`) or minute (`r/m`). |
+| `rateLimit.levels.<name>.burst` | required | Requests at once above the rate, served without delay. |
+| `rateLimit.exempt` | loopback and private ranges | Addresses never limited. |
+| `rateLimit.connections` | `256` | Open requests per address per vhost; `null` for no limit. |
 | `vhosts` | `{ }` | Virtual hosts, keyed by server name. |
 | `vhosts.<name>.host` | `"127.0.0.1"` | Backend host. |
 | `vhosts.<name>.port` | required | Backend port. |
@@ -139,6 +180,9 @@ web knows no app. Glue for a specific app goes in that app's module.
 | `vhosts.<name>.public` | `false` | Same name from the internet, through the tunnel. |
 | `vhosts.<name>.tls` | `public` | ACME certificate, 443, and a redirect from 80. |
 | `vhosts.<name>.proxyWebsockets` | `false` | WebSocket upgrades on `/`. |
+| `vhosts.<name>.rateLimit` | `{ }` | Which rate limit applies to this vhost and its paths. |
+| `vhosts.<name>.rateLimit.level` | `"default"` | The vhost's level; `null` for none. |
+| `vhosts.<name>.rateLimit.paths` | `{ }` | nginx location → level, for paths limited differently. |
 | `vhosts.<name>.proxyHostHeader` | `null` | Host header sent to the backend instead of the request's. |
 | `vhosts.<name>.basicAuthFile` | `null` | htpasswd file (runtime path, nginx group) for basic auth. |
 | `vhosts.<name>.extraLocations` | `{ }` | More locations, same shape as `services.nginx.virtualHosts.<name>.locations`. |
