@@ -73,6 +73,8 @@ pkgs.testers.runNixOSTest {
             paths."/open" = "default";
           };
         };
+        # Added to the defaults, which still exempt the LAN client.
+        rateLimit.exempt = [ "198.51.100.0/24" ];
         # Small enough to reach in a test: 1 request, then the burst.
         rateLimit.levels = {
           strict = {
@@ -191,8 +193,11 @@ pkgs.testers.runNixOSTest {
           assert codes == ["200"] * 4 + ["429"], codes
           assert status(server, "busy.lan.example.com", "/open", c) == "200"
 
-      with subtest("the LAN isn't counted"):
+      with subtest("the LAN isn't counted, nor a range the host adds"):
           codes = {status(client, "app.example.com", "/login") for _ in range(10)}
+          assert codes == {"200"}, codes
+          added = "CF-Connecting-IP: 198.51.100.5"
+          codes = {status(server, "app.example.com", "/login", added) for _ in range(10)}
           assert codes == {"200"}, codes
 
       with subtest("public implies TLS: plain http redirects"):

@@ -153,20 +153,22 @@ in
           };
           exempt = mkOption {
             type = types.listOf types.str;
-            default = [
-              "127.0.0.0/8"
-              "::1"
-              "10.0.0.0/8"
-              "172.16.0.0/12"
-              "192.168.0.0/16"
-              "fc00::/7"
-            ];
+            default = [ ];
+            defaultText = literalExpression ''
+              [
+                "127.0.0.0/8" "::1"                                   # loopback
+                "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "fc00::/7" # private
+                "169.254.0.0/16" "fe80::/10"                          # link-local
+              ]
+            '';
+            example = [ "100.64.0.0/10" ];
             description = ''
-              Addresses (or CIDR ranges) never limited: loopback and the
-              private ranges by default, so the LAN and services on the
-              host aren't counted. Through a tunnel, the address is the
-              client's (`realIp`); with `realIp.header` null, every tunnel
-              request comes from loopback and so isn't limited.
+              Addresses (or CIDR ranges) never limited. Loopback, the private
+              ranges and link-local are always in it, so the LAN and services
+              on the host aren't counted; what you list is added (mkForce to
+              replace them). Through a tunnel, the address is the client's
+              (`realIp`); with `realIp.header` null, every tunnel request
+              comes from loopback and so isn't limited.
             '';
           };
           connections = mkOption {

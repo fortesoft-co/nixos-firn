@@ -97,8 +97,13 @@ loopback is one.
 nginx counts requests per client address (the one [above](#the-clients-address))
 and slows down anyone over a limit: past the allowance they get `429 Too
 Many Requests`, and the count forgets them as they slow down. Nobody is
-blocked. Loopback and the private ranges aren't counted (`rateLimit.exempt`),
-so the LAN and services on the host are never limited.
+blocked. Loopback, the private ranges and link-local aren't counted, so the
+LAN and services on the host are never limited; `rateLimit.exempt` adds
+more, such as an overlay network's range:
+
+```nix
+services.firn.web.rateLimit.exempt = [ "100.64.0.0/10" ];  # Tailscale
+```
 
 Each vhost picks a level, `default` unless set; a path can pick another:
 
@@ -171,7 +176,7 @@ web knows no app. Glue for a specific app goes in that app's module.
 | `rateLimit.levels` | `default`, `strict` | Named limits: `rate` (`"20r/s"`, `"30r/m"`) and `burst`. |
 | `rateLimit.levels.<name>.rate` | required | Sustained requests per second (`r/s`) or minute (`r/m`). |
 | `rateLimit.levels.<name>.burst` | required | Requests at once above the rate, served without delay. |
-| `rateLimit.exempt` | loopback and private ranges | Addresses never limited. |
+| `rateLimit.exempt` | loopback, private, link-local | Addresses never limited; yours are added. |
 | `rateLimit.connections` | `256` | Open requests per address per vhost; `null` for no limit. |
 | `vhosts` | `{ }` | Virtual hosts, keyed by server name. |
 | `vhosts.<name>.host` | `"127.0.0.1"` | Backend host. |
