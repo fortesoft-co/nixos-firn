@@ -30,10 +30,20 @@ let
   # only upgrades, never downgrades) and break the http front with Secure cookies
   # + https URLs that have no listener. /static/ is served by nginx from the
   # upstream frontend package (no proxy); /ws/ is a websocket proxy to :9000.
+  #
+  # Every sign-in step (password, MFA, recovery, joining, consent) goes
+  # through the flow executor, and apps trade codes and secrets at the
+  # token endpoint: both get firn web's strict rate limit, on top of
+  # Authentik's own reputation checks. A sign-in is a handful of requests,
+  # well inside the burst.
   adminVhost = {
     host = "127.0.0.1";
     port = 9000;
     scheme = "http";
+    rateLimit.paths = {
+      "/api/v3/flows/executor/" = mkDefault "strict";
+      "/application/o/token/" = mkDefault "strict";
+    };
     extraLocations = {
       "/ws/" = {
         proxyPass = "http://127.0.0.1:9000";

@@ -142,6 +142,18 @@ pkgs.testers.runNixOSTest {
         assert not machine.succeed(f"{public} {admin}").startswith("403"), "admin blocked on the LAN"
         assert machine.succeed(f"{public} {tunnel} {admin}").startswith("403"), "admin reachable through the tunnel"
 
+    with subtest("sign-in steps are rate limited through the tunnel"):
+        executor = "https://auth.example.com/api/v3/flows/executor/default-authentication-flow/"
+        guesser = "-H 'CF-Connecting-IP: 203.0.113.50'"
+        # The strict level: 1 request, then a burst of 20, then 429.
+        codes = [machine.succeed(f"{public} {guesser} {executor}").split()[0] for _ in range(22)]
+        assert codes[:21] == ["200"] * 21 and codes[21] == "429", codes
+        # The login page itself is on the looser default level.
+        assert machine.succeed(f"{public} {guesser} {flow}").startswith("200")
+        # Nobody else is slowed down, and the LAN isn't counted.
+        assert machine.succeed(f"{public} {tunnel} {executor}").startswith("200")
+        assert machine.succeed(f"{public} {executor}").startswith("200")
+
     with subtest("the local name redirects to the public one"):
         out = machine.succeed(f"{public} https://auth.lan.example.com/if/flow/x/?a=1")
         assert out == "301 https://auth.example.com/if/flow/x/?a=1", out

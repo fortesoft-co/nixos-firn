@@ -443,6 +443,11 @@ browser ─ auth.example.com                             ├─ nginx (TLS) ─ 
   `/if/admin/`. Login, user settings and app sign-ins work from anywhere.
   nginx takes the client address from that header, so Authentik's logs and
   reputation checks see real IPs.
+- **Guessing is slow.** Every sign-in step goes through the flow executor
+  (`/api/v3/flows/executor/`), and apps trade codes at the token endpoint
+  (`/application/o/token/`): both are on firn web's `strict`
+  [rate limit](web.md#rate-limits), 30 requests a minute per address after
+  a burst of 20. The LAN isn't counted.
 - **Clients follow.** `url` becomes `https://auth.example.com`.
 - **No inbound ports**: the tunnel connects out.
 
