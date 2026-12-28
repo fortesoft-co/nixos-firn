@@ -61,7 +61,7 @@ pkgs.testers.runNixOSTest {
 
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
-        before = [ "authentik-secrets.service" ];
+        before = [ "firn-authentik-secrets.service" ];
         serviceConfig.Type = "oneshot";
         script = ''
           install -d -m 0700 /run/test-secrets
@@ -72,7 +72,7 @@ pkgs.testers.runNixOSTest {
           echo 'unused' > /run/test-secrets/dns-token
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
 
       security.acme = {
         acceptTerms = true;

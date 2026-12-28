@@ -127,14 +127,14 @@ in
     # `outpostTokens`. systemd loads these as root before each service's
     # ExecStart; non-secret env rides on systemd Environment instead.
     (mkIf needsAssembly {
-      systemd.services.authentik-secrets = {
+      systemd.services.firn-authentik-secrets = {
         description = "Assemble authentik environment files from secret files";
         before = assemblyDependents;
         requiredBy = assemblyDependents;
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
-          RuntimeDirectory = "authentik-secrets";
+          RuntimeDirectory = "firn-authentik-secrets";
           RuntimeDirectoryMode = "0750";
         };
         script = ''

@@ -57,7 +57,7 @@ let
   # Outpost token keys: attrset of name → tokenKeyFile for enabled outposts
   # that have a token key declared. The module auto-provisions each outpost
   # + token in authentik's DB via an `ak shell` oneshot (authentik-outpost-
-  # setup), and the authentik-secrets oneshot writes the per-outpost env file
+  # setup), and the firn-authentik-secrets oneshot writes the per-outpost env file
   # (AUTHENTIK_TOKEN=<key>) that the outpost service reads.
   outpostTokens =
     optionalAttrs (cfg.outposts.proxy.enable && cfg.outposts.proxy.tokenKeyFile != null) {
@@ -67,14 +67,14 @@ let
       ldap = cfg.ldap.tokenKeyFile;
     };
 
-  # Env files assembled by the authentik-secrets oneshot from the runtime
+  # Env files assembled by the firn-authentik-secrets oneshot from the runtime
   # secret files (raw values → `KEY=value` lines). systemd loads EnvironmentFile as
   # root before ExecStart, so root-only 0600 files are fine — the DynamicUser
   # authentik process never reads them, it gets the vars via systemd. Non-secret
   # env rides on systemd Environment instead (see below), so these files are
   # secrets only.
-  secretsEnvFile = "/run/authentik-secrets/env";
-  outpostEnvFile = name: "/run/authentik-secrets/${name}.env";
+  secretsEnvFile = "/run/firn-authentik-secrets/env";
+  outpostEnvFile = name: "/run/firn-authentik-secrets/${name}.env";
 
   # Whether any people or groups are declared.
   hasDeclared = cfg.users != { } || cfg.groups != { };

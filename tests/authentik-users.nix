@@ -244,8 +244,8 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
-          "authentik-provider-secret-setup.service"
+          "firn-authentik-secrets.service"
+          "firn-authentik-provider-secret-setup.service"
           "firn-users.service"
         ];
         serviceConfig.Type = "oneshot";
@@ -263,7 +263,7 @@ pkgs.testers.runNixOSTest {
           echo 'firn-admin-pw-1' > /run/test-secrets/firn-admin
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
       # The test starts it itself, so that what it finds is predictable.
       systemd.timers.firn-users.enable = false;
 
@@ -454,7 +454,7 @@ pkgs.testers.runNixOSTest {
         assert not password_ok("alice", "wrong-password")
 
       with subtest("apps limited to a declared group are set up"):
-        machine.wait_for_unit("authentik-gate-groups.service", timeout=300)
+        machine.wait_for_unit("firn-authentik-gate-groups.service", timeout=300)
         app = get("/core/applications/notes/")
         assert [x["group_obj"]["name"] for x in get(f"/policies/bindings/?target={app['pk']}")["results"]] == ["readers"]
 

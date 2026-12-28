@@ -15,7 +15,7 @@ let
 
   # Declared groups that apps are limited to. The blueprints bind them by
   # name and fail whole when one is missing, and a group just declared only
-  # arrives with firn-users; authentik-gate-groups applies them again then,
+  # arrives with firn-users; firn-authentik-gate-groups applies them again then,
   # rather than at Authentik's hourly look.
   gateGroups =
     filter (g: cfg.groups ? ${g})
@@ -39,7 +39,7 @@ in
   config = mkIf cfg.enable (mkMerge [
     # ── Groups apps are limited to ──────────────────────────────────────────
     (mkIf (gateBlueprints != [ ]) {
-      systemd.services.authentik-gate-groups = {
+      systemd.services.firn-authentik-gate-groups = {
         description = "Apply the apps limited to groups once the groups exist";
         after = [
           "authentik-migrate.service"

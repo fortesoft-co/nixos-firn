@@ -92,7 +92,7 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
+          "firn-authentik-secrets.service"
           "firn-users.service"
         ];
         serviceConfig.Type = "oneshot";
@@ -107,7 +107,7 @@ pkgs.testers.runNixOSTest {
           echo 'dave-initial-pw-1' > /run/test-secrets/dave
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
       # The test runs it itself, so invitations stay as made until then.
       systemd.timers.firn-joining.enable = false;
 

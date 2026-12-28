@@ -85,7 +85,7 @@ services.firn.authentik.oidcClients.wiki = {
 The client gets a confidential OAuth2 provider (authorization code and
 refresh token grants; `openid`, `email` and `profile` scopes) and an
 application in the launcher, through a generated blueprint. Only members of
-`groups` pass (empty = everyone). `authentik-provider-secret-setup` keeps
+`groups` pass (empty = everyone). `firn-authentik-provider-secret-setup` keeps
 the provider's secret equal to the file, so the app and Authentik never
 disagree. Point the app at:
 
@@ -120,7 +120,7 @@ services.firn.authentik = {
 Each app gets a proxy provider and an application, assigned to the proxy
 outpost. `groups` limits who gets through, as with OIDC clients:
 `apps.dashboard.groups = [ "admins" ];` lets only that group in, and
-everyone else who signs in sees Authentik's "access denied" page. `authentik-outpost-setup` creates the outpost and sets its token
+everyone else who signs in sees Authentik's "access denied" page. `firn-authentik-outpost-setup` creates the outpost and sets its token
 from the file on every boot, so a rebuilt database needs nothing by hand.
 `mode = "proxy"` makes the outpost itself the proxy (to `internalHost`)
 instead of nginx.

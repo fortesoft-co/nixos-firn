@@ -85,14 +85,14 @@ in
     # authentik user via systemd-run) that creates/updates each enabled
     # outpost and sets its token key to the pre-defined value from the token
     # file. Idempotent (get_or_create + token.key = ...). Runs after
-    # authentik-migrate (needs the DB schema) and authentik-secrets (needs
+    # authentik-migrate (needs the DB schema) and firn-authentik-secrets (needs
     # the server env file), before the outpost services (they need the
     # outpost + token to exist in the DB to authenticate).
     (mkIf hasOutpostTokens {
-      systemd.services.authentik-outpost-setup = {
+      systemd.services.firn-authentik-outpost-setup = {
         description = "Provision authentik outposts + tokens from Nix configuration";
         after = [ "authentik-migrate.service" ]
-          ++ optional hasServerSecrets "authentik-secrets.service";
+          ++ optional hasServerSecrets "firn-authentik-secrets.service";
         before = optional (outpostTokens ? proxy) "authentik-proxy.service"
           ++ optional (outpostTokens ? ldap) "authentik-ldap.service";
         requiredBy = optional (outpostTokens ? proxy) "authentik-proxy.service"
@@ -139,11 +139,11 @@ in
       # listen addresses are env vars. LDAPS too, which otherwise listens on
       # every address.
       # It exits while it has no provider, which firn-ldap.yaml gives it:
-      # start once that's applied (authentik-gate-groups waits for it), and
+      # start once that's applied (firn-authentik-gate-groups waits for it), and
       # keep trying rather than give up after a few quick failures.
       systemd.services.authentik-ldap = {
-        after = [ "authentik-gate-groups.service" ];
-        wants = [ "authentik-gate-groups.service" ];
+        after = [ "firn-authentik-gate-groups.service" ];
+        wants = [ "firn-authentik-gate-groups.service" ];
         unitConfig.StartLimitIntervalSec = 0;
         serviceConfig.RestartSec = "5s";
       };

@@ -12,7 +12,7 @@ Every option under `services.firn.appAccess`, grouped by the file that declares 
 
 [`modules/app-access/default.nix`](../../modules/app-access/default.nix)
 
-Makes `firn-app-access-state-dir.service`, `firn-app-access-wiki.service`, `firn-app-access-wiki.timer`.
+Makes `firn-app-access-wiki.service`, `firn-app-access-wiki.timer`, `firn-state-app-access.service`.
 
 ### `services.firn.appAccess`
 

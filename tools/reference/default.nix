@@ -63,15 +63,23 @@ let
 
   setupOptions = map (s: (eval s).options) (lib.attrValues setups);
 
+  units = lib.unique (lib.concatMap unitsOf setupOptions);
+  commands = lib.unique (lib.concatMap commandsOf setupOptions);
+
   data = pkgs.writeText "firn-reference.json" (
     builtins.toJSON {
       inherit options;
-      units = lib.unique (lib.concatMap unitsOf setupOptions);
-      commands = lib.unique (lib.concatMap commandsOf setupOptions);
+      inherit units commands;
     }
   );
 in
-pkgs.runCommand "firn-reference" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+pkgs.runCommand "firn-reference"
+  {
+    nativeBuildInputs = [ pkgs.python3 ];
+    # Every unit and command the modules make, for the names check.
+    passthru.made = { inherit units commands; };
+  }
+  ''
   mkdir $out
   python3 -I ${./render.py} ${data} $out
 ''

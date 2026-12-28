@@ -192,6 +192,22 @@ Apps without a login of their own go behind
 who may use it. App-specific glue belongs in a small module next to the app, not
 in nixos-firn.
 
+## Names
+
+Everything nixos-firn itself puts on a host starts with `firn-`: its systemd
+units, its commands, its system users and what it keeps under `/var/lib` and
+`/run`. So it's found together, and clashes with nothing else:
+
+```sh
+systemctl list-units 'firn-*'
+systemctl list-timers 'firn-*'
+```
+
+Software with a name of its own keeps it: `authentik.service`,
+`nginx.service`, `dnsmasq.service`. What firn adds around one is firn's:
+`firn-authentik-secrets.service`. The `names` check holds every unit and
+command to this.
+
 ## Documentation
 
 - **[A worked example](docs/example.md)**: one host, the whole stack, two
@@ -233,10 +249,11 @@ nix flake check
 | `alerts` | A failing unit sends one alert, with its journal lines, through Apprise and a command; failing again sends nothing; the first success says it recovered; scope `firn` leaves other units alone and `all` watches every one, early-boot oneshots included without restarting them; an undelivered alert is retried; alert units never alert about themselves; the Apprise URLs are on no command line and in no journal |
 | `dns` | Names are answered whether public or not, exactly, and nothing under them; everything else goes to the host's own DNS servers; LAN and VPN clients may ask, the internet may not, under iptables and nftables and beside systemd-resolved; without a firewall, only own subnets; the host finds its names with dnsmasq down; `tunnelConfig` fills in certificates and tunnel, and refuses half a setup |
 | `web` | A public name is answered locally and gets a tunnel ingress; the client's address is believed only from the tunnel's side; a client over a rate limit gets 429, per address, by vhost and path, while the LAN isn't counted; public implies TLS |
+| `names` | Every unit and command the modules make starts with `firn-` (no VM) |
 | `docs` | Every option of every module is in its page under `docs/` or its generated reference; `docs/reference/` is up to date; every link and heading anchor in the docs resolves (no VM) |
 | `authentik-public` | The public name resolves locally; the admin interface is refused through the tunnel only; the local name redirects; logins without a second factor are sent to enrollment |
 
-Each check but `docs` boots a NixOS VM, so you need KVM.
+Each check but `docs` and `names` boots a NixOS VM, so you need KVM.
 
 ## License
 

@@ -182,7 +182,7 @@ under a domain. `proxy`: the outpost serves the app itself, from
 
 [`modules/authentik/gate-groups/default.nix`](../../modules/authentik/gate-groups/default.nix)
 
-Makes `authentik-gate-groups.service`.
+Makes `firn-authentik-gate-groups.service`.
 
 ## joining
 
@@ -441,7 +441,7 @@ they have another factor; they can't be the only one.
 
 [`modules/authentik/oidc/default.nix`](../../modules/authentik/oidc/default.nix)
 
-Makes `authentik-provider-secret-setup.service`.
+Makes `firn-authentik-provider-secret-setup.service`.
 
 ### `oidcClients`
 
@@ -511,7 +511,7 @@ Client secrets for OAuth2 providers made another way (your own
 `blueprints`, or the admin interface), keyed by provider name: a file each,
 read at runtime. On every start, firn waits for the provider and sets its
 secret to the file's, so the app and Authentik read the same file. Start
-the app after `authentik-provider-secret-setup.service`.
+the app after `firn-authentik-provider-secret-setup.service`.
 
 - Type: attribute set of absolute path to a runtime secret file (a string, outside the Nix store)
 - Default: `{ }`
@@ -520,7 +520,7 @@ the app after `authentik-provider-secret-setup.service`.
 
 [`modules/authentik/outposts/default.nix`](../../modules/authentik/outposts/default.nix)
 
-Makes `authentik-outpost-setup.service`.
+Makes `firn-authentik-outpost-setup.service`.
 
 ### `outposts`
 
@@ -561,7 +561,7 @@ token in Authentik on every start, so it survives a rebuilt database.
 
 [`modules/authentik/secrets.nix`](../../modules/authentik/secrets.nix)
 
-Makes `authentik-secrets.service`.
+Makes `firn-authentik-secrets.service`.
 
 ### `bootstrap`
 
@@ -632,7 +632,7 @@ required (`openssl rand -base64 60` makes one).
 
 [`modules/authentik/server.nix`](../../modules/authentik/server.nix)
 
-Makes `authentik-state-dir.service`.
+Makes `firn-state-authentik.service`.
 
 ### `database`
 

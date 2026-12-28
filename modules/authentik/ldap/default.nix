@@ -278,12 +278,12 @@ in
       after = [
         "authentik-migrate.service"
         "authentik-worker.service"
-        "authentik-gate-groups.service"
+        "firn-authentik-gate-groups.service"
         "firn-users.service"
       ];
       wants = [
         "authentik-migrate.service"
-        "authentik-gate-groups.service"
+        "firn-authentik-gate-groups.service"
         "firn-users.service"
       ];
       wantedBy = [ "multi-user.target" ];

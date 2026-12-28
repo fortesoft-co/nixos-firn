@@ -78,8 +78,8 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
-          "authentik-outpost-setup.service"
+          "firn-authentik-secrets.service"
+          "firn-authentik-outpost-setup.service"
         ];
         serviceConfig.Type = "oneshot";
         script = ''
@@ -91,7 +91,7 @@ pkgs.testers.runNixOSTest {
           echo 'proxy-outpost-token-0123456789abcdef' > /run/test-secrets/proxy-token
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
 
       systemd.services.backend = {
         wantedBy = [ "multi-user.target" ];

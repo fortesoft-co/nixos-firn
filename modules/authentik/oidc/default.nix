@@ -37,7 +37,7 @@ let
     ++ policyBinding "!KeyOf auth-flow" "!KeyOf give-id" false;
 
   # OAuth2 provider client secrets (providerSecrets): name → runtime file. The
-  # authentik-provider-secret-setup oneshot waits for the provider (created
+  # firn-authentik-provider-secret-setup oneshot waits for the provider (created
   # by a blueprint or manually) and overwrites its client_secret with the
   # declared value — the outpost-token pattern for OAuth2 clients: the file
   # is the single source of truth for BOTH authentik and the consumer.
@@ -63,7 +63,7 @@ let
   # per client, plus a policy binding per
   # allowed group. Raw YAML for the !KeyOf/!Find tags. The client secret is
   # not in it (store paths are world-readable): authentik generates one on
-  # create and authentik-provider-secret-setup replaces it from the file.
+  # create and firn-authentik-provider-secret-setup replaces it from the file.
   findScope = scope:
     "!Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-${scope}]]";
 
@@ -210,7 +210,7 @@ in
         `blueprints`, or the admin interface), keyed by provider name: a file each,
         read at runtime. On every start, firn waits for the provider and sets its
         secret to the file's, so the app and Authentik read the same file. Start
-        the app after `authentik-provider-secret-setup.service`.
+        the app after `firn-authentik-provider-secret-setup.service`.
       '';
     };
   };
@@ -238,7 +238,7 @@ in
     # Poll-waits for the provider (blueprints apply via the worker
     # asynchronously after boot); consumer units order after this unit.
     (mkIf hasProviderSecrets {
-      systemd.services.authentik-provider-secret-setup = {
+      systemd.services.firn-authentik-provider-secret-setup = {
         description = "Sync declarative OAuth2 provider client secrets from secret files";
         after = [ "authentik-migrate.service" "authentik-worker.service" ];
         wantedBy = [ "multi-user.target" ];

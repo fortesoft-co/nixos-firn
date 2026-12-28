@@ -4,7 +4,8 @@
 with lib;
 {
   # Config that keeps `target` (the path the service uses) on `source`: a
-  # bind mount target ← source, prepared by <name>-state-dir.service.
+  # bind mount target ← source, prepared by firn-state-<name>.service
+  # (a `firn-` already leading the name isn't repeated).
   #
   # The first time (source missing or empty), the data in `oldPaths` (real
   # directories only, in order) is copied into it, into a temporary
@@ -32,22 +33,25 @@ with lib;
       owner ? null,
       oldPaths ? [ ],
     }:
+    let
+      unit = "firn-state-${removePrefix "firn-" name}";
+    in
     {
       fileSystems.${target} = {
         device = source;
         fsType = "none";
         options = [
           "bind"
-          "x-systemd.requires=${name}-state-dir.service"
-          "x-systemd.after=${name}-state-dir.service"
+          "x-systemd.requires=${unit}.service"
+          "x-systemd.after=${unit}.service"
         ];
         depends = [ (dirOf source) ];
       };
-      system.activationScripts."firn-state-${name}".text = ''
+      system.activationScripts.${unit}.text = ''
         if [ -L ${escapeShellArg target} ]; then rm ${escapeShellArg target}; fi
         mkdir -p ${escapeShellArg target}
       '';
-      systemd.services."${name}-state-dir" = {
+      systemd.services.${unit} = {
         description = "Prepare ${source} for ${target}";
         path = [
           pkgs.coreutils

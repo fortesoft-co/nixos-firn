@@ -110,10 +110,10 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a later start copies nothing and changes nothing"):
         machine.succeed("echo changed > /persist/firn/app-access/demo/marker")
-        machine.succeed("systemctl stop keeper.service && systemctl restart keeper-state-dir.service var-lib-keeper.mount")
-        machine.succeed("systemctl stop firn-app-access-demo.service && systemctl restart firn-app-access-state-dir.service 'var-lib-firn\\x2dapp\\x2daccess.mount'")
+        machine.succeed("systemctl stop keeper.service && systemctl restart firn-state-keeper.service var-lib-keeper.mount")
+        machine.succeed("systemctl stop firn-app-access-demo.service && systemctl restart firn-state-app-access.service 'var-lib-firn\\x2dapp\\x2daccess.mount'")
         machine.succeed("systemctl start keeper.service firn-app-access-demo.service")
-        out = machine.succeed("journalctl -u keeper-state-dir -u firn-app-access-state-dir -o cat")
+        out = machine.succeed("journalctl -u firn-state-keeper -u firn-state-app-access -o cat")
         assert out.count("copying /var/lib/private/keeper") == 1, out
         assert out.count("copying /var/lib/firn-app-access") == 1, out
         assert machine.succeed("cat /persist/firn/app-access/demo/marker").strip() == "changed"

@@ -54,7 +54,7 @@ let
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
+          "firn-authentik-secrets.service"
           "firn-users.service"
         ];
         serviceConfig.Type = "oneshot";
@@ -69,7 +69,7 @@ let
           echo 'monitor-pw-1' > /run/test-secrets/monitor
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
       systemd.timers.firn-users.enable = false;
 
       services.firn.authentik = {

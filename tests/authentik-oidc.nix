@@ -24,9 +24,9 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
-          "authentik-provider-secret-setup.service"
-          "authentik-outpost-setup.service"
+          "firn-authentik-secrets.service"
+          "firn-authentik-provider-secret-setup.service"
+          "firn-authentik-outpost-setup.service"
         ];
         serviceConfig.Type = "oneshot";
         script = ''
@@ -40,7 +40,7 @@ pkgs.testers.runNixOSTest {
           echo 'proxy-outpost-token-0123456789abcdef' > /run/test-secrets/proxy-token
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
 
       services.firn.authentik = {
         enable = true;
@@ -92,7 +92,7 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("authentik.service")
     machine.wait_for_open_port(9000, timeout=600)
-    machine.wait_for_unit("authentik-provider-secret-setup.service", timeout=600)
+    machine.wait_for_unit("firn-authentik-provider-secret-setup.service", timeout=600)
 
     with subtest("providers carry the declared client IDs, redirect URIs and secrets"):
         notes = get("/providers/oauth2/?name=notes")["results"][0]

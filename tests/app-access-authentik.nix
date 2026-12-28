@@ -51,9 +51,9 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
+          "firn-authentik-secrets.service"
           "firn-users.service"
-          "authentik-provider-secret-setup.service"
+          "firn-authentik-provider-secret-setup.service"
         ];
         serviceConfig.Type = "oneshot";
         serviceConfig.RemainAfterExit = true;
@@ -67,7 +67,7 @@ pkgs.testers.runNixOSTest {
           echo 'notes-client-secret-0123456789' > /run/test-secrets/notes
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
 
       users.users.notes = {
         isSystemUser = true;
@@ -233,7 +233,7 @@ pkgs.testers.runNixOSTest {
         f"curl -sf -H 'Authorization: {admin}' '{api}/policies/expression/?name=firn-give-id' | jq -e '.results | length == 1'",
         timeout=300,
     )
-    machine.wait_for_unit("authentik-provider-secret-setup.service", timeout=300)
+    machine.wait_for_unit("firn-authentik-provider-secret-setup.service", timeout=300)
 
     with subtest("the lists come from Authentik: a group's members, and the admins"):
         machine.wait_until_succeeds(f"test -f {members_dir}/readers", timeout=180)

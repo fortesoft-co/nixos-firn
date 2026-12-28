@@ -92,7 +92,7 @@ pkgs.testers.runNixOSTest {
       systemd.services.test-secrets = {
         wantedBy = [ "multi-user.target" ];
         before = [
-          "authentik-secrets.service"
+          "firn-authentik-secrets.service"
           "firn-users.service"
           "sssd.service"
         ];
@@ -110,7 +110,7 @@ pkgs.testers.runNixOSTest {
           for p in alice bob carol dave; do echo "$p-pw-0123456789" > /run/test-secrets/$p; done
         '';
       };
-      systemd.services.authentik-secrets.requires = [ "test-secrets.service" ];
+      systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
       systemd.services.sssd.requires = [ "test-secrets.service" ];
 
       services.firn.authentik = {
