@@ -177,8 +177,8 @@ def holders(key, number, exclude=None):
 
 
 def give_numbers():
-    """Everyone and every group without a number gets the next one. Numbers
-    set some other way are kept, as strings. Declared ones have theirs from
+    """Everyone and every group without a number gets the next one, or the
+    one they had. Numbers set some other way are kept, as strings. Declared ones have theirs from
     config (or a problem saying why not)."""
     declared = {
         User: {str(p.uuid) for p in people_rows().values() if p.state == "managed"},
@@ -197,9 +197,18 @@ def give_numbers():
             label = obj.username if model is User else f"group {obj.name}"
             value = obj.attributes.get(key)
             if value is None:
-                obj.attributes[key] = str(sql("select firn.give_number(%s)", f"{kind}:{obj.pk}")[0][0])
+                # Gone, not new, when one is recorded: Authentik's blueprints
+                # for its own groups set all their attributes, each time
+                # they apply. The same number again, files carry it.
+                owner = f"{kind}:{obj.pk}"
+                had = sql("select min(number) from firn.number where owner = %s", owner)[0][0]
+                number = had if had is not None else sql("select firn.give_number(%s)", owner)[0][0]
+                obj.attributes[key] = str(number)
                 obj.save(update_fields=["attributes"])
-                say(f"{'user ' if model is User else ''}{label}: given {key} {obj.attributes[key]}")
+                say(
+                    f"{'user ' if model is User else ''}{label}: "
+                    + (f"{key} {number} was gone, put back" if had is not None else f"given {key} {number}")
+                )
             elif isinstance(value, int) and not isinstance(value, bool):
                 obj.attributes[key] = str(value)
                 obj.save(update_fields=["attributes"])

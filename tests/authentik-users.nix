@@ -481,6 +481,9 @@ pkgs.testers.runNixOSTest {
         assert user("akadmin")["attributes"].get("upn"), user("akadmin")
 
       with subtest("a second run changes nothing"):
+        # Authentik's blueprints for its own groups may apply after the
+        # first run and take their numbers away: one run puts them back.
+        apply()
         out = apply()
         assert "user" not in out and "group" not in out, out
 
@@ -512,6 +515,17 @@ pkgs.testers.runNixOSTest {
         before = number("akadmin")
         apply()
         assert number("akadmin") == before
+
+      with subtest("a given number that went missing is the same one again"):
+        # As Authentik's blueprints do to its own groups: all attributes set.
+        name = "authentik%20Read-only"
+        before = number(name, "group")
+        assert before and int(before) >= 30000, before
+        call("PATCH", f"/core/groups/{group(name)['pk']}/", {"attributes": {"notes": "from the blueprint"}})
+        assert number(name, "group") is None
+        out = apply()
+        assert f"group authentik Read-only: gidNumber {before} was gone, put back" in out, out
+        assert number(name, "group") == before
 
       with subtest("numbers are never given twice"):
         add("zed")
