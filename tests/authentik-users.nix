@@ -264,8 +264,21 @@ pkgs.testers.runNixOSTest {
         '';
       };
       systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
+      # Changed by a switch to no-bob-slow and back, and slow to stop: that
+      # switch is stopping units for long enough for a timer to fire
+      # meanwhile.
+      systemd.services.slow-to-stop = {
+        wantedBy = [ "multi-user.target" ];
+        environment.SPEC = "base";
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.coreutils}/bin/true";
+          ExecStop = "${pkgs.coreutils}/bin/sleep 10";
+        };
+      };
       # The test starts it itself, so that what it finds is predictable.
-      systemd.timers.firn-users.enable = false;
+      systemd.timers.firn-users-recheck.enable = false;
 
       services.firn.web.enable = true;
       services.firn.authentik = {
@@ -306,6 +319,10 @@ pkgs.testers.runNixOSTest {
           };
         };
         no-bob = with' { inherit alice; };
+        no-bob-slow.configuration = {
+          imports = [ (with' { inherit alice; }).configuration ];
+          systemd.services.slow-to-stop.environment.SPEC = lib.mkForce "no-bob-slow";
+        };
         nobody = with' { };
         nobody-limited.configuration =
           { config, ... }:
@@ -653,6 +670,33 @@ pkgs.testers.runNixOSTest {
         assert not password_ok("bob", "bob-own-password-22")
         switch()
         assert password_ok("bob", "bob-own-password-22")
+
+      with subtest("firn-users waits for the timer's run, then runs itself"):
+        machine.succeed("systemctl start --no-block firn-users-recheck.service")
+        machine.wait_until_succeeds("systemctl show -P SubState firn-users-recheck | grep -x start")
+        machine.succeed("systemctl kill -s STOP firn-users-recheck.service")
+        before = machine.succeed("systemctl show -P InvocationID firn-users")
+        machine.succeed("systemctl start --no-block firn-users.service")
+        machine.sleep(3)
+        assert machine.succeed("systemctl show -P ActiveState firn-users").strip() == "inactive"
+        machine.succeed("systemctl kill -s CONT firn-users-recheck.service")
+        machine.succeed("systemctl start firn-users.service")
+        assert machine.succeed("systemctl show -P InvocationID firn-users") != before
+        assert machine.succeed("systemctl show -P Result firn-users-recheck").strip() == "success"
+
+      with subtest("a switch applies its own config, whenever the timer fires"):
+        # The timer firing while the switch is stopping units: the recheck
+        # would be the old unit, and what it wanted (as firn-users.timer once
+        # did) would be started old too, with the switch's start joining it.
+        machine.succeed("systemd-run --on-active=3 --timer-property=AccuracySec=100ms systemctl start --no-block firn-users-recheck.service")
+        out = switch("no-bob-slow")
+        # It fired before systemd read the new units, and was skipped.
+        fired = machine.succeed("journalctl -b -o cat --no-pager | grep -E '^(Reloading\\.\\.\\.|firn-users-recheck.service: Skipped due to)' | tail -n 2")
+        assert fired.index("Skipped") < fired.index("Reloading"), fired
+        assert "user bob: no longer declared, disabled" in out, out
+        assert not user("bob")["is_active"]
+        switch()
+        assert user("bob")["is_active"]
 
       with subtest("a lock is never undone, except by root"):
         patch("alice", is_active=False)

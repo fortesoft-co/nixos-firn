@@ -109,7 +109,7 @@ pkgs.testers.runNixOSTest {
       };
       systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
       # The test runs it itself, so invitations stay as made until then.
-      systemd.timers.firn-joining.enable = false;
+      systemd.timers.firn-joining-recheck.enable = false;
 
       services.firn.authentik = {
         enable = true;

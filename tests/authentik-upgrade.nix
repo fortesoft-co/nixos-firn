@@ -70,7 +70,7 @@ let
         '';
       };
       systemd.services.firn-authentik-secrets.requires = [ "test-secrets.service" ];
-      systemd.timers.firn-users.enable = false;
+      systemd.timers.firn-users-recheck.enable = false;
 
       services.firn.authentik = {
         enable = true;

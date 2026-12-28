@@ -18,8 +18,7 @@ let
     promptField
     lateBinding
     policyBinding
-    akServiceProperties
-    akPython
+    akApplied
     ;
 
   jn = cfg.joining;
@@ -337,32 +336,15 @@ in
         + " and admins can. Add \"${members}\" to their groups if they should."
       );
 
-      systemd.services.firn-joining = {
+      systemd = akApplied "firn-joining" {
         description = "Apply who can join and invite to Authentik";
+        script = ./scripts/joining.py;
+        environment.FIRN_JOINING = joiningConfig;
         after = [
-          "authentik-migrate.service"
           "authentik-worker.service"
           "firn-users.service"
         ];
-        wants = [
-          "authentik-migrate.service"
-          "firn-users.service"
-        ];
-        wantedBy = [ "multi-user.target" ];
-        environment.FIRN_JOINING = joiningConfig;
-        serviceConfig = akServiceProperties // {
-          Type = "oneshot";
-          ExecStart = akPython ./scripts/joining.py;
-          WorkingDirectory = "/var/lib/authentik";
-          TimeoutStartSec = 300;
-        };
-      };
-      systemd.timers.firn-joining = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5min";
-          OnUnitInactiveSec = "5min";
-        };
+        wants = [ "firn-users.service" ];
       };
     }
   ]);

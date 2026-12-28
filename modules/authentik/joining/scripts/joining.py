@@ -123,6 +123,9 @@ def close():
 
 
 def run():
+    # One at a time: the timer's run and a switch's can meet.
+    with connection.cursor() as cursor:
+        cursor.execute("select pg_advisory_lock(hashtext('firn.joining'))")
     flow = Flow.objects.filter(slug=cfg["slug"]).first()
     if cfg["mode"] == "closed":
         close()

@@ -16,11 +16,16 @@ from authentik.core.models import Group, User
 from authentik.flows.models import FlowStageBinding
 from authentik.providers.ldap.models import LDAPProvider
 from authentik.rbac.models import Role
+from django.db import connection
 from guardian.models import RoleModelPermission, RoleObjectPermission
 
 cfg = json.loads(os.environ["FIRN_LDAP"])
 SEARCH = "authentik_providers_ldap.search_full_directory"
 problems = []
+
+# One at a time: the timer's run and a switch's can meet.
+with connection.cursor() as cursor:
+    cursor.execute("select pg_advisory_lock(hashtext('firn.ldap'))")
 
 
 def say(text):

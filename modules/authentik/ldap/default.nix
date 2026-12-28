@@ -20,8 +20,7 @@ let
     expressionPolicy
     lateBinding
     policyBinding
-    akServiceProperties
-    akPython
+    akApplied
     ;
 
   slug = "firn-ldap";
@@ -273,38 +272,23 @@ in
     # The search role: exactly `search_full_directory` on the provider, held
     # by exactly the search accounts. Also takes the code stage out of the
     # flow once MFA isn't enforced (blueprints only add).
-    systemd.services.firn-ldap = {
+    systemd = akApplied "firn-ldap" {
       description = "Apply who may search over LDAP to Authentik";
-      after = [
-        "authentik-migrate.service"
-        "authentik-worker.service"
-        "firn-authentik-gate-groups.service"
-        "firn-users.service"
-      ];
-      wants = [
-        "authentik-migrate.service"
-        "firn-authentik-gate-groups.service"
-        "firn-users.service"
-      ];
-      wantedBy = [ "multi-user.target" ];
+      script = ./scripts/ldap.py;
       environment.FIRN_LDAP = builtins.toJSON {
         inherit slug role;
         inherit (ld) searchAccounts;
         mfa = cfg.mfa.enforce;
       };
-      serviceConfig = akServiceProperties // {
-        Type = "oneshot";
-        ExecStart = akPython ./scripts/ldap.py;
-        WorkingDirectory = "/var/lib/authentik";
-        TimeoutStartSec = 300;
-      };
-    };
-    systemd.timers.firn-ldap = {
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnBootSec = "5min";
-        OnUnitInactiveSec = "5min";
-      };
+      after = [
+        "authentik-worker.service"
+        "firn-authentik-gate-groups.service"
+        "firn-users.service"
+      ];
+      wants = [
+        "firn-authentik-gate-groups.service"
+        "firn-users.service"
+      ];
     };
   };
 }

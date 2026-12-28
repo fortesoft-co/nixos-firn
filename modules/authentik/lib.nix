@@ -222,6 +222,73 @@ let
       ++ [ "--working-directory /var/lib/authentik -- ${akPython script}" ]
     )
     + "\n";
+
+  # A oneshot that applies config to Authentik: `<name>` at boot and on every
+  # switch, `<name>-recheck` from a timer, to put back what changed in
+  # Authentik since. Two units, not one with a timer: a run the timer starts
+  # while a switch is stopping units is the old unit's, and a switch's start
+  # of a unit that's already running joins that run. So the switch's unit
+  # waits for the recheck, then runs as the new one. And the recheck starts
+  # nothing else: what it wanted would be started as the old unit too, and
+  # stay (the migrations of the version before, on an upgrade). It skips
+  # its turn when Authentik isn't up.
+  akApplied =
+    name:
+    {
+      description,
+      script,
+      environment,
+      after ? [ ],
+      # Started with the switch's unit.
+      wants ? [ ],
+      serviceConfig ? { },
+      recheck ? true,
+    }:
+    let
+      unit = {
+        inherit environment;
+        serviceConfig =
+          akServiceProperties
+          // {
+            Type = "oneshot";
+            ExecStart = akPython script;
+            WorkingDirectory = "/var/lib/authentik";
+            TimeoutStartSec = 300;
+          }
+          // serviceConfig;
+      };
+      base = [ "authentik-migrate.service" ];
+    in
+    {
+      services.${name} = unit // {
+        inherit description;
+        after = base ++ after ++ optional recheck "${name}-recheck.service";
+        wants = base ++ wants;
+        # Not RemainAfterExit: every switch starts it, through
+        # multi-user.target.
+        wantedBy = [ "multi-user.target" ];
+      };
+      services."${name}-recheck" = mkIf recheck (
+        unit
+        // {
+          description = "${description}, again";
+          after = base ++ after;
+          serviceConfig = unit.serviceConfig // {
+            ExecCondition = map (u: "+${config.systemd.package}/bin/systemctl is-active --quiet ${u}") [
+              "authentik-migrate.service"
+              "authentik.service"
+            ];
+          };
+        }
+      );
+      timers."${name}-recheck" = mkIf recheck {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "5min";
+          OnUnitInactiveSec = "5min";
+        };
+      };
+    };
 in
 {
   inherit
@@ -251,5 +318,6 @@ in
     akServiceProperties
     akPython
     akRun
+    akApplied
     ;
 }

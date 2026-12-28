@@ -11,15 +11,15 @@ Every option under `services.firn.authentik`, grouped by the file that declares 
 | [delete-guard](#delete-guard) | 0 | 2 |
 | [forward-auth](#forward-auth) | 6 | 0 |
 | [gate-groups](#gate-groups) | 0 | 1 |
-| [joining](#joining) | 8 | 2 |
-| [ldap](#ldap) | 6 | 2 |
+| [joining](#joining) | 8 | 3 |
+| [ldap](#ldap) | 6 | 3 |
 | [member-lists](#member-lists) | 3 | 2 |
 | [mfa](#mfa) | 3 | 0 |
 | [oidc](#oidc) | 8 | 1 |
 | [outposts](#outposts) | 4 | 1 |
 | [secrets](#secrets) | 7 | 1 |
 | [server](#server) | 13 | 1 |
-| [users](#users) | 20 | 3 |
+| [users](#users) | 20 | 4 |
 
 ## blueprints
 
@@ -188,7 +188,7 @@ Makes `firn-authentik-gate-groups.service`.
 
 [`modules/authentik/joining/default.nix`](../../modules/authentik/joining/default.nix)
 
-Makes `firn-joining.service`, `firn-joining.timer`.
+Makes `firn-joining-recheck.service`, `firn-joining-recheck.timer`, `firn-joining.service`.
 
 ### `joining.heldNamesDir`
 
@@ -283,7 +283,7 @@ Heading of the join flow.
 
 [`modules/authentik/ldap/default.nix`](../../modules/authentik/ldap/default.nix)
 
-Makes `firn-ldap.service`, `firn-ldap.timer`.
+Makes `firn-ldap-recheck.service`, `firn-ldap-recheck.timer`, `firn-ldap.service`.
 
 ### `ldap.baseDn`
 
@@ -742,7 +742,7 @@ are copied over once. The parent directory must be mounted by the host.
 
 [`modules/authentik/users/default.nix`](../../modules/authentik/users/default.nix)
 
-Makes `firn-users.service`, `firn-users.timer`, `firn-users` (command).
+Makes `firn-users-recheck.service`, `firn-users-recheck.timer`, `firn-users.service`, `firn-users` (command).
 
 ### `groups`
 

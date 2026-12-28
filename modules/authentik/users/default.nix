@@ -13,12 +13,12 @@ let
   inherit (import ../lib.nix { inherit config lib options pkgs; })
     hasDeclared
     akServiceProperties
-    akPython
     akRun
+    akApplied
     ;
 
   # People and groups: users.py applies them to Authentik, on every deploy
-  # and every few minutes. Always on, also with nothing declared, so that
+  # (firn-users.service) and every few minutes (firn-users-recheck). Always on, also with nothing declared, so that
   # removing the last person disables them.
 
   usersConfig = pkgs.writeText "firn-users.json" (
@@ -439,38 +439,20 @@ in
     }
     {
       environment.systemPackages = [ usersCommand ];
-      systemd.services.firn-users = {
+      systemd = akApplied "firn-users" {
         description = "Apply the declared people and groups to Authentik";
-        after = [ "authentik-migrate.service" ];
-        wants = [ "authentik-migrate.service" ];
-        # Not RemainAfterExit: the timer starts it too, and every switch does
-        # through multi-user.target.
-        wantedBy = [ "multi-user.target" ];
+        script = ./scripts/users.py;
         environment.FIRN_USERS = usersConfig;
-        serviceConfig = akServiceProperties // {
-          Type = "oneshot";
-          ExecStart = akPython ./scripts/users.py;
-          WorkingDirectory = "/var/lib/authentik";
-          TimeoutStartSec = 300;
-          LoadCredential =
-            toList (akServiceProperties.LoadCredential or [ ])
-            ++ mapAttrsToList (name: u: "user-${name}:${u.initialPasswordFile}") (
-              filterAttrs (_: u: u.initialPasswordFile != null) cfg.users
-            )
-            ++ mapAttrsToList (name: u: "password-${name}:${u.passwordFile}") (
-              filterAttrs (_: u: u.passwordFile != null) cfg.users
-            );
-        };
-      };
-      # Also when apps read member lists: everyone listed needs an ID.
-      systemd.timers.firn-users = mkIf (
-        hasDeclared || cfg.reservedUsernames != [ ] || cfg.memberLists.groups != [ ]
-      ) {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5min";
-          OnUnitInactiveSec = "5min";
-        };
+        serviceConfig.LoadCredential =
+          toList (akServiceProperties.LoadCredential or [ ])
+          ++ mapAttrsToList (name: u: "user-${name}:${u.initialPasswordFile}") (
+            filterAttrs (_: u: u.initialPasswordFile != null) cfg.users
+          )
+          ++ mapAttrsToList (name: u: "password-${name}:${u.passwordFile}") (
+            filterAttrs (_: u: u.passwordFile != null) cfg.users
+          );
+        # Also when apps read member lists: everyone listed needs an ID.
+        recheck = hasDeclared || cfg.reservedUsernames != [ ] || cfg.memberLists.groups != [ ];
       };
     }
   ]);

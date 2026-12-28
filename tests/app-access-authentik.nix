@@ -89,7 +89,7 @@ pkgs.testers.runNixOSTest {
         '';
       };
       # The test runs it itself, so it's known who got an ID from where.
-      systemd.timers.firn-users.enable = false;
+      systemd.timers.firn-users-recheck.enable = false;
 
       services.firn.authentik = {
         enable = true;
